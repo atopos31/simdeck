@@ -1,10 +1,22 @@
+import fs from "fs"
 import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 
+const webdistDir = path.resolve(__dirname, "../cmd/simdeck/webdist")
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: "preserve-webdist-gitkeep",
+      closeBundle() {
+        fs.writeFileSync(path.join(webdistDir, ".gitkeep"), "")
+      },
+    },
+  ],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

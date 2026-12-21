@@ -9,6 +9,8 @@
 web/node_modules/
 web/dist/
 web/.vite/
+cmd/simdeck/webdist/*
+!cmd/simdeck/webdist/.gitkeep
 
 # Local test / env / scratch
 .DS_Store
