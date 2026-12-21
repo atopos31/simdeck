@@ -20,6 +20,7 @@ type appServer struct {
 	atDir     string
 	primaryAT *mu300.ATDClient
 	collector *mu300.TelemetryCollector
+	sms       *mu300.SMSManager
 	demo      bool
 	demoState *demoBackend
 
@@ -28,7 +29,7 @@ type appServer struct {
 	esimMu sync.Mutex
 }
 
-func newAppServer(atDir, netIface string, demo bool) *appServer {
+func newAppServer(atDir, netIface, smsPool, smsMeta string, demo bool) *appServer {
 	primary := mu300.NewATDClient(atDir)
 	if !demo && !primary.Available() {
 		demo = true
@@ -38,12 +39,20 @@ func newAppServer(atDir, netIface string, demo bool) *appServer {
 		atDir:     atDir,
 		primaryAT: primary,
 		collector: mu300.NewTelemetryCollector(telAT, netIface),
+		sms:       mu300.NewSMSManager(smsPool, smsMeta, telAT, primary),
 		demo:      demo,
 	}
 	if demo {
 		s.demoState = newDemoBackend()
 	}
 	return s
+}
+
+func (s *appServer) startBackground(ctx context.Context) {
+	if s.demo || s.sms == nil {
+		return
+	}
+	go s.sms.Start(ctx)
 }
 
 func (s *appServer) routes() http.Handler {
@@ -69,6 +78,13 @@ func (s *appServer) routes() http.Handler {
 	mux.HandleFunc("POST /api/network/scan", s.handleNetworkScan)
 	mux.HandleFunc("POST /api/network/select", s.handleNetworkSelect)
 	mux.HandleFunc("POST /api/network/redial", s.handleNetworkRedial)
+
+	mux.HandleFunc("GET /api/sms", s.handleSMSList)
+	mux.HandleFunc("POST /api/sms/sync", s.handleSMSSync)
+	mux.HandleFunc("POST /api/sms/send", s.handleSMSSend)
+	mux.HandleFunc("POST /api/sms/{id}/read", s.handleSMSRead)
+	mux.HandleFunc("PATCH /api/sms/{id}/card", s.handleSMSAssignCard)
+	mux.HandleFunc("DELETE /api/sms/{id}", s.handleSMSDelete)
 
 	mux.Handle("/", spaHandler())
 	return withCORS(mux)
@@ -131,7 +147,11 @@ func (s *appServer) getSnapshot(ctx context.Context) (*mu300.TelemetrySnapshot, 
 	if s.demo {
 		return s.demoState.snapshot(), nil
 	}
-	return s.collector.Collect(ctx)
+	snap, err := s.collector.Collect(ctx)
+	if err == nil && snap != nil && s.sms != nil {
+		snap.SMSUnread = s.sms.UnreadCount()
+	}
+	return snap, err
 }
 
 func (s *appServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
@@ -220,6 +240,9 @@ func (s *appServer) handleOverview(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if s.sms != nil {
+			s.sms.SyncProfiles(profiles)
+		}
 		payload = map[string]any{
 			"chip": map[string]any{
 				"eid":                 eid,
@@ -287,6 +310,9 @@ func (s *appServer) handleProfilesList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
+	if s.sms != nil {
+		s.sms.SyncProfiles(profiles)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"profiles": profiles})
 }
 
@@ -315,6 +341,9 @@ func (s *appServer) handleProfileEnable(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "code": 0, "redialed": redial})
 		return
 	}
+	if s.sms != nil {
+		s.sms.SnapshotBeforeSwitch(r.Context())
+	}
 	var rc int
 	err := s.withEUICC(r.Context(), se, false, func(c *euicc.Client) error {
 		var err error
@@ -328,6 +357,9 @@ func (s *appServer) handleProfileEnable(w http.ResponseWriter, r *http.Request) 
 
 	if rc == 0 {
 		s.collector.InvalidateEgress()
+		if s.sms != nil {
+			s.sms.RefreshActiveCard(r.Context(), id)
+		}
 	}
 
 	var redialRes *mu300.RedialResult
@@ -338,6 +370,9 @@ func (s *appServer) handleProfileEnable(w http.ResponseWriter, r *http.Request) 
 		redialRes, rErr = mu300.CycleRadioAndWAN(r.Context(), s.primaryAT)
 		s.esimMu.Unlock()
 		s.collector.InvalidateEgress()
+		if s.sms != nil {
+			s.sms.RefreshActiveCard(r.Context(), id)
+		}
 		if rErr != nil {
 			redialErr = rErr.Error()
 		}
@@ -660,6 +695,127 @@ func (s *appServer) handleNetworkRedial(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "redial": res})
 }
 
+func (s *appServer) handleSMSList(w http.ResponseWriter, r *http.Request) {
+	card := r.URL.Query().Get("card")
+	if s.demo {
+		writeJSON(w, http.StatusOK, s.demoState.smsList(card))
+		return
+	}
+	res, err := s.sms.List(r.Context(), card)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *appServer) handleSMSSync(w http.ResponseWriter, r *http.Request) {
+	if s.demo {
+		writeJSON(w, http.StatusOK, s.demoState.smsList(""))
+		return
+	}
+	if err := s.sms.SyncNow(r.Context()); err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	res, err := s.sms.List(r.Context(), "")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *appServer) handleSMSSend(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Number string `json:"number"`
+		Text   string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if s.demo {
+		if err := s.demoState.sendSMS(body.Number, body.Text); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if err := s.sms.Send(r.Context(), body.Number, body.Text); err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *appServer) handleSMSRead(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Read *bool `json:"read"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	read := true
+	if body.Read != nil {
+		read = *body.Read
+	}
+	if s.demo {
+		if err := s.demoState.markSMSRead(id, read); err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if err := s.sms.MarkRead(r.Context(), id, read); err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *appServer) handleSMSAssignCard(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		ICCID string `json:"iccid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if s.demo {
+		if err := s.demoState.assignSMSCard(id, body.ICCID); err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if err := s.sms.AssignCard(id, body.ICCID); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *appServer) handleSMSDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if s.demo {
+		if err := s.demoState.deleteSMS(id); err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if err := s.sms.Delete(r.Context(), id); err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 // demoBackend provides realistic live animated data when running outside an F50.
 type demoBackend struct {
 	mu       sync.Mutex
@@ -668,6 +824,7 @@ type demoBackend struct {
 	plmn     string
 	profiles []euicc.ProfileInfo
 	notifs   []euicc.NotificationMetadata
+	messages []mu300.SMSMessage
 }
 
 func newDemoBackend() *demoBackend {
@@ -712,6 +869,49 @@ func newDemoBackend() *demoBackend {
 				ProfileManagementOperation: euicc.ProfileOpEnable,
 				NotificationAddress:        "smdp.example.test",
 				ICCID:                      "8900000000000000001",
+			},
+		},
+		messages: []mu300.SMSMessage{
+			{
+				ID:           "000003",
+				Dir:          "mt",
+				Status:       "unread",
+				Peer:         "DemoBank",
+				SCTS:         time.Now().Add(-6 * time.Minute).Format("2006-01-02 15:04:05"),
+				Received:     time.Now().Add(-6 * time.Minute).Unix(),
+				Coding:       "ucs2",
+				Body:         "【DemoBank】您的登录验证码为 482910，5 分钟内有效，请勿泄露给他人。",
+				OTPCode:      "482910",
+				CardICCID:    "8900000000000000001",
+				CardLabel:    "Travel UK",
+				CardProvider: "DemoTel",
+				CardSource:   "live",
+			},
+			{
+				ID:           "000002",
+				Dir:          "mt",
+				Status:       "read",
+				Peer:         "RoamTel",
+				SCTS:         time.Now().Add(-3 * time.Hour).Format("2006-01-02 15:04:05"),
+				Received:     time.Now().Add(-3 * time.Hour).Unix(),
+				Coding:       "gsm",
+				Body:         "Welcome to RoamTel 5G! Your 10 GB travel data pass is now active.",
+				CardICCID:    "8900000000000000002",
+				CardLabel:    "SG Roam",
+				CardProvider: "RoamTel",
+				CardSource:   "live",
+			},
+			{
+				ID:       "000001",
+				Dir:      "mt",
+				Status:   "read",
+				Peer:     "+447700900123",
+				SCTS:     time.Now().Add(-26 * time.Hour).Format("2006-01-02 15:04:05"),
+				Received: time.Now().Add(-26 * time.Hour).Unix(),
+				Coding:   "gsm",
+				Body:     "Your verification code is 739204. Valid for 10 minutes.",
+				OTPCode:  "739204",
+				CardSource: "historical",
 			},
 		},
 	}
@@ -845,7 +1045,8 @@ func (d *demoBackend) snapshot() *mu300.TelemetrySnapshot {
 				{Zone: "board-thmzone", TempC: 39.5},
 			},
 		},
-		Quality: 84,
+		Quality:   84,
+		SMSUnread: d.smsUnreadLocked(),
 	}
 }
 
@@ -980,4 +1181,153 @@ func (d *demoBackend) selectOperator(auto bool, plmn string) {
 		return
 	}
 	d.plmn = plmn
+}
+
+func (d *demoBackend) smsUnreadLocked() int {
+	n := 0
+	for _, m := range d.messages {
+		if m.Dir == "mt" && m.Status == "unread" {
+			n++
+		}
+	}
+	return n
+}
+
+func (d *demoBackend) smsList(filterCard string) *mu300.SMSListResponse {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	known := make([]mu300.SMSCardMeta, 0, len(d.profiles))
+	byICCID := make(map[string]mu300.SMSCardMeta, len(d.profiles))
+	var active *mu300.SMSCardMeta
+	for _, p := range d.profiles {
+		label := p.ProfileNickname
+		if label == "" {
+			label = p.ProfileName
+		}
+		meta := mu300.SMSCardMeta{
+			ICCID:       p.ICCID,
+			Nickname:    p.ProfileNickname,
+			Provider:    p.ServiceProviderName,
+			ProfileName: p.ProfileName,
+			Label:       label,
+		}
+		known = append(known, meta)
+		byICCID[p.ICCID] = meta
+		if p.ProfileState == euicc.ProfileStateEnabled {
+			c := meta
+			active = &c
+		}
+	}
+
+	out := make([]mu300.SMSMessage, 0, len(d.messages))
+	for _, m := range d.messages {
+		if m.CardICCID != "" {
+			if c, ok := byICCID[m.CardICCID]; ok {
+				m.CardLabel = c.Label
+				m.CardProvider = c.Provider
+			}
+		}
+		if filterCard == "untagged" && m.CardICCID != "" {
+			continue
+		}
+		if filterCard != "" && filterCard != "untagged" && m.CardICCID != filterCard {
+			continue
+		}
+		out = append(out, m)
+	}
+	return &mu300.SMSListResponse{
+		Messages:    out,
+		UnreadCount: d.smsUnreadLocked(),
+		TotalCount:  len(d.messages),
+		ActiveCard:  active,
+		KnownCards:  known,
+		Storage:     &mu300.SMSStorageInfo{Store: "SM", Used: 0, Total: 10},
+	}
+}
+
+func (d *demoBackend) markSMSRead(id string, read bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.messages {
+		if d.messages[i].ID == id {
+			if read {
+				d.messages[i].Status = "read"
+			} else {
+				d.messages[i].Status = "unread"
+			}
+			return nil
+		}
+	}
+	return errors.New("sms not found")
+}
+
+func (d *demoBackend) assignSMSCard(id, iccid string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.messages {
+		if d.messages[i].ID == id {
+			d.messages[i].CardICCID = iccid
+			if iccid == "" {
+				d.messages[i].CardLabel = ""
+				d.messages[i].CardProvider = ""
+				d.messages[i].CardSource = "historical"
+			} else {
+				d.messages[i].CardSource = "manual"
+			}
+			return nil
+		}
+	}
+	return errors.New("sms not found")
+}
+
+func (d *demoBackend) deleteSMS(id string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.messages {
+		if d.messages[i].ID == id {
+			d.messages = append(d.messages[:i], d.messages[i+1:]...)
+			return nil
+		}
+	}
+	return errors.New("sms not found")
+}
+
+func (d *demoBackend) sendSMS(number, text string) error {
+	number = strings.TrimSpace(number)
+	text = strings.TrimSpace(text)
+	if number == "" || text == "" {
+		return errors.New("number and text are required")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var activeICCID, activeLabel, activeProv string
+	for _, p := range d.profiles {
+		if p.ProfileState == euicc.ProfileStateEnabled {
+			activeICCID = p.ICCID
+			activeLabel = p.ProfileNickname
+			if activeLabel == "" {
+				activeLabel = p.ProfileName
+			}
+			activeProv = p.ServiceProviderName
+			break
+		}
+	}
+	nextID := fmt.Sprintf("%06d", len(d.messages)+1)
+	msg := mu300.SMSMessage{
+		ID:           nextID,
+		Dir:          "mo",
+		Status:       "sent",
+		Peer:         number,
+		SCTS:         time.Now().Format("2006-01-02 15:04:05"),
+		Received:     time.Now().Unix(),
+		Coding:       "ucs2",
+		Body:         text,
+		CardICCID:    activeICCID,
+		CardLabel:    activeLabel,
+		CardProvider: activeProv,
+		CardSource:   "sent",
+	}
+	d.messages = append([]mu300.SMSMessage{msg}, d.messages...)
+	return nil
 }

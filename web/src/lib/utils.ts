@@ -63,6 +63,16 @@ export function formatCompactIPv6(ip: string | undefined | null, masked: boolean
   return masked ? maskSecret(ip, 5, 4) : ip
 }
 
+export function maskPhone(peer: string | undefined | null): string {
+  if (!peer) return "---"
+  const trimmed = peer.trim()
+  if (/^\+?[0-9]{7,}$/.test(trimmed)) {
+    const keepStart = trimmed.startsWith("+") ? 4 : 3
+    return maskSecret(trimmed, keepStart, 4)
+  }
+  return trimmed
+}
+
 export function countryFlagEmoji(code: string | undefined | null): string {
   if (!code) return "🌐"
   const upper = code.trim().toUpperCase()

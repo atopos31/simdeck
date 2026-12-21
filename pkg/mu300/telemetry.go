@@ -108,6 +108,7 @@ type TelemetrySnapshot struct {
 	LAN        LANInfo         `json:"lan"`
 	System     SystemStats     `json:"system"`
 	Quality    int             `json:"quality"` // 0..100 overall link quality score
+	SMSUnread  int             `json:"smsUnread"`
 }
 
 // TelemetryCollector periodically samples modem RF + net + thermal stats.

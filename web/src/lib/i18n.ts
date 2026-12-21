@@ -39,6 +39,7 @@ export interface Messages {
 
   // Tabs
   tabEsim: (n: number) => string
+  tabSms: string
   tabRadio: string
   tabNotifications: string
 
@@ -158,6 +159,42 @@ export interface Messages {
   toastSwitchedAuto: string
   toastSwitchedPlmn: (plmn: string) => string
   opStatus: Record<string, string>
+
+  // SMS Panel
+  smsTitle: string
+  smsReceivingOn: (label: string) => string
+  smsSync: string
+  smsSyncing: string
+  smsSendBtn: string
+  smsAllCards: (n: number) => string
+  smsUntaggedFilter: (n: number) => string
+  smsEmpty: string
+  smsReceivedDir: string
+  smsSentDir: string
+  smsHistoricalTag: string
+  smsAssignCard: string
+  smsClearCardTag: string
+  smsAutoTagHint: string
+  smsCopyOtp: (code: string) => string
+  smsCopiedOtp: (code: string) => string
+  smsCopiedText: string
+  smsMarkRead: string
+  smsMarkUnread: string
+  smsDelete: string
+  smsDeletedToast: string
+  smsSyncedToast: (n: number) => string
+  smsCardAssignedToast: string
+  smsSendDialogTitle: string
+  smsSendDialogDesc: (cardLabel: string) => string
+  smsRecipientLabel: string
+  smsRecipientPlaceholder: string
+  smsMessageLabel: string
+  smsMessagePlaceholder: string
+  smsSending: string
+  smsSendConfirm: string
+  smsSentToast: string
+  smsDeleteConfirmTitle: string
+  smsDeleteConfirmDesc: string
 }
 
 export const MESSAGES: Record<Lang, Messages> = {
@@ -183,9 +220,10 @@ export const MESSAGES: Record<Lang, Messages> = {
     freeNvm: (s) => `剩余 ${s} NVM`,
     loadingEuicc: "读取芯片中...",
 
-    tabEsim: (n) => `eSIM 卡包 (${n})`,
-    tabRadio: "射频与运营商",
-    tabNotifications: "通知队列",
+    tabEsim: (n) => `eSIM (${n})`,
+    tabSms: "短信",
+    tabRadio: "选网",
+    tabNotifications: "通知",
 
     online: "在线",
     linking: "连接中",
@@ -305,6 +343,41 @@ export const MESSAGES: Record<Lang, Messages> = {
       forbidden: "禁止",
       unknown: "未知",
     },
+
+    smsTitle: "短信收件箱",
+    smsReceivingOn: (label) => `当前收信卡：${label}`,
+    smsSync: "同步",
+    smsSyncing: "同步中...",
+    smsSendBtn: "发短信",
+    smsAllCards: (n) => `全部 (${n})`,
+    smsUntaggedFilter: (n) => `历史未标记 (${n})`,
+    smsEmpty: "暂无短信记录。新收到的短信会自动标记所属 eSIM 卡并显示在这里。",
+    smsReceivedDir: "收件",
+    smsSentDir: "已发",
+    smsHistoricalTag: "历史未标记",
+    smsAssignCard: "归属到卡",
+    smsClearCardTag: "清除卡标记",
+    smsAutoTagHint: "实时按当前激活卡自动标记",
+    smsCopyOtp: (code) => `复制验证码 ${code}`,
+    smsCopiedOtp: (code) => `已复制验证码 ${code}`,
+    smsCopiedText: "已复制短信正文",
+    smsMarkRead: "标为已读",
+    smsMarkUnread: "标为未读",
+    smsDelete: "删除",
+    smsDeletedToast: "已删除短信",
+    smsSyncedToast: (n) => `短信同步完成，当前共 ${n} 条`,
+    smsCardAssignedToast: "已更新短信所属卡标记",
+    smsSendDialogTitle: "发送短信",
+    smsSendDialogDesc: (cardLabel) => `将通过当前激活卡「${cardLabel}」发送短信。`,
+    smsRecipientLabel: "收件人号码",
+    smsRecipientPlaceholder: "例如 +447700900123 或 10010",
+    smsMessageLabel: "短信内容",
+    smsMessagePlaceholder: "输入要发送的短信内容（单条中文最多 70 字 / 英文 160 字）",
+    smsSending: "发送中...",
+    smsSendConfirm: "发送",
+    smsSentToast: "短信已发送",
+    smsDeleteConfirmTitle: "删除这条短信？",
+    smsDeleteConfirmDesc: "删除后将从本地短信池移除，不会再重新导入。",
   },
   en: {
     subtitle: "Pure-Go SGP.22 eSIM & Cellular Link Telemetry",
@@ -328,9 +401,10 @@ export const MESSAGES: Record<Lang, Messages> = {
     freeNvm: (s) => `${s} free NVM`,
     loadingEuicc: "Loading eUICC...",
 
-    tabEsim: (n) => `eSIM Profiles (${n})`,
-    tabRadio: "Radio & Carrier",
-    tabNotifications: "Notifications",
+    tabEsim: (n) => `eSIM (${n})`,
+    tabSms: "SMS",
+    tabRadio: "Radio",
+    tabNotifications: "Alerts",
 
     online: "ONLINE",
     linking: "LINKING",
@@ -451,5 +525,40 @@ export const MESSAGES: Record<Lang, Messages> = {
       forbidden: "forbidden",
       unknown: "unknown",
     },
+
+    smsTitle: "SMS Inbox",
+    smsReceivingOn: (label) => `Receiving on: ${label}`,
+    smsSync: "Sync",
+    smsSyncing: "Syncing...",
+    smsSendBtn: "Send",
+    smsAllCards: (n) => `All (${n})`,
+    smsUntaggedFilter: (n) => `Historical (${n})`,
+    smsEmpty: "No SMS messages yet. Newly received messages are automatically tagged with the active eSIM card.",
+    smsReceivedDir: "IN",
+    smsSentDir: "OUT",
+    smsHistoricalTag: "Historical",
+    smsAssignCard: "Assign card",
+    smsClearCardTag: "Clear card tag",
+    smsAutoTagHint: "Auto-tagged by active eSIM",
+    smsCopyOtp: (code) => `Copy OTP ${code}`,
+    smsCopiedOtp: (code) => `Copied OTP ${code}`,
+    smsCopiedText: "Copied SMS text",
+    smsMarkRead: "Mark read",
+    smsMarkUnread: "Mark unread",
+    smsDelete: "Delete",
+    smsDeletedToast: "SMS deleted",
+    smsSyncedToast: (n) => `SMS synced (${n} total)`,
+    smsCardAssignedToast: "Updated SMS card attribution",
+    smsSendDialogTitle: "Send SMS",
+    smsSendDialogDesc: (cardLabel) => `Sending via currently active card: ${cardLabel}`,
+    smsRecipientLabel: "Recipient Number",
+    smsRecipientPlaceholder: "e.g. +447700900123",
+    smsMessageLabel: "Message",
+    smsMessagePlaceholder: "Enter SMS text (up to 160 GSM or 70 Unicode chars)",
+    smsSending: "Sending...",
+    smsSendConfirm: "Send SMS",
+    smsSentToast: "SMS sent",
+    smsDeleteConfirmTitle: "Delete this SMS?",
+    smsDeleteConfirmDesc: "This permanently removes the message from the local pool.",
   },
 }

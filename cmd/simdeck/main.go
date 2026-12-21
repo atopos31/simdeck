@@ -32,6 +32,8 @@ func main() {
 		listenAddr = flag.String("listen", ":8090", "HTTP listen address")
 		atDir      = flag.String("at-dir", mu300.DefaultATDir, "primary mu300-atd IPC directory")
 		netIface   = flag.String("iface", "sipa_eth0", "cellular WAN network interface")
+		smsPool    = flag.String("sms-pool", mu300.DefaultSMSPoolDir, "mu300-smsd persistent SMS pool directory")
+		smsMeta    = flag.String("sms-meta", mu300.DefaultSMSMetaPath, "SimDeck SMS card attribution metadata file")
 		demoMode   = flag.Bool("demo", false, "run with realistic simulated F50 eSIM + 5G/LTE telemetry")
 		showVer    = flag.Bool("version", false, "print version and exit")
 	)
@@ -45,7 +47,7 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
-	app := newAppServer(*atDir, *netIface, *demoMode)
+	app := newAppServer(*atDir, *netIface, *smsPool, *smsMeta, *demoMode)
 	mux := app.routes()
 
 	srv := &http.Server{
@@ -56,6 +58,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	app.startBackground(ctx)
 
 	go func() {
 		slog.Info("simdeck starting", "version", version, "listen", *listenAddr, "atDir", *atDir, "demo", app.demo)

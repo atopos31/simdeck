@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useState } from "react"
-import { Activity, Bell, Cpu, Eye, EyeOff, Languages, Radio, Satellite, Thermometer } from "lucide-react"
+import {
+  Activity,
+  Bell,
+  Cpu,
+  Eye,
+  EyeOff,
+  Languages,
+  MessageSquareText,
+  Radio,
+  Satellite,
+  Thermometer,
+} from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -7,6 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CarrierPanel } from "@/components/CarrierPanel"
 import { EsimPanel } from "@/components/EsimPanel"
 import { NotificationsPanel } from "@/components/NotificationsPanel"
+import { SmsPanel } from "@/components/SmsPanel"
 import { StarlinkLinkViz } from "@/components/StarlinkLinkViz"
 import {
   api,
@@ -288,16 +300,25 @@ export default function App() {
         <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-[#080C14]/85 shadow-xl backdrop-blur-md">
           <Tabs defaultValue="esim" className="flex flex-1 min-h-0 flex-col gap-0">
             <div className="shrink-0 border-b border-white/10 bg-black/30 px-2.5 py-2">
-              <TabsList className="grid w-full grid-cols-3 h-9">
-                <TabsTrigger value="esim" className="px-1.5 text-[11px] gap-1">
+              <TabsList className="grid w-full grid-cols-4 h-9">
+                <TabsTrigger value="esim" className="px-1 text-[11px] gap-1">
                   <Cpu className="size-3.5 shrink-0" />
                   <span className="truncate">{t.tabEsim(profiles.length)}</span>
                 </TabsTrigger>
-                <TabsTrigger value="radio" className="px-1.5 text-[11px] gap-1">
+                <TabsTrigger value="sms" className="px-1 text-[11px] gap-1">
+                  <MessageSquareText className="size-3.5 shrink-0" />
+                  <span className="truncate">{t.tabSms}</span>
+                  {(telemetry?.smsUnread ?? 0) > 0 && (
+                    <span className="rounded-full bg-sky-400 px-1 text-[10px] font-bold text-zinc-950">
+                      {telemetry?.smsUnread}
+                    </span>
+                  )}
+                </TabsTrigger>
+                <TabsTrigger value="radio" className="px-1 text-[11px] gap-1">
                   <Radio className="size-3.5 shrink-0" />
                   <span className="truncate">{t.tabRadio}</span>
                 </TabsTrigger>
-                <TabsTrigger value="notifications" className="px-1.5 text-[11px] gap-1">
+                <TabsTrigger value="notifications" className="px-1 text-[11px] gap-1">
                   <Bell className="size-3.5 shrink-0" />
                   <span className="truncate">{t.tabNotifications}</span>
                   {notifications.length > 0 && (
@@ -321,6 +342,17 @@ export default function App() {
                   hideSensitive={hideSensitive}
                   t={t}
                   onRefresh={loadEsimData}
+                  onToast={showToast}
+                />
+              </TabsContent>
+
+              <TabsContent value="sms" className="mt-0">
+                <SmsPanel
+                  key={`sms-${hideSensitive}`}
+                  profiles={profiles}
+                  hideSensitive={hideSensitive}
+                  smsUnreadHint={telemetry?.smsUnread}
+                  t={t}
                   onToast={showToast}
                 />
               </TabsContent>

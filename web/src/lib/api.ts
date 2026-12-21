@@ -113,6 +113,7 @@ export interface TelemetrySnapshot {
   lan?: LANInfo
   system: SystemStats
   quality: number
+  smsUnread?: number
 }
 
 export interface EUICCInfo2 {
@@ -168,6 +169,49 @@ export interface HealthResponse {
   version: string
   demo: boolean
   atDir: string
+}
+
+export interface SMSCardMeta {
+  iccid: string
+  nickname?: string
+  provider?: string
+  profileName?: string
+  label: string
+  updatedAt?: number
+}
+
+export interface SMSMessage {
+  id: string
+  dir: "mt" | "mo"
+  status: "unread" | "read" | "sent" | string
+  peer: string
+  scts: string
+  received: number
+  coding?: string
+  fingerprint?: string
+  incomplete?: string
+  body: string
+  otpCode?: string
+  cardIccid?: string
+  cardLabel?: string
+  cardProvider?: string
+  cardSource?: "live" | "sent" | "manual" | "historical" | string
+}
+
+export interface SMSStorageInfo {
+  store?: string
+  used: number
+  total: number
+  updatedAt?: number
+}
+
+export interface SMSListResponse {
+  messages: SMSMessage[]
+  unreadCount: number
+  totalCount: number
+  activeCard?: SMSCardMeta
+  knownCards: SMSCardMeta[]
+  storage?: SMSStorageInfo
 }
 
 async function apiJSON<T>(url: string, init?: RequestInit): Promise<T> {
@@ -242,6 +286,29 @@ export const api = {
     }),
   redialNetwork: () =>
     apiJSON<{ ok: boolean }>("/api/network/redial", { method: "POST" }),
+
+  smsList: (card = "") =>
+    apiJSON<SMSListResponse>(card ? `/api/sms?card=${encodeURIComponent(card)}` : "/api/sms"),
+  smsSync: () => apiJSON<SMSListResponse>("/api/sms/sync", { method: "POST" }),
+  smsSend: (number: string, text: string) =>
+    apiJSON<{ ok: boolean }>("/api/sms/send", {
+      method: "POST",
+      body: JSON.stringify({ number, text }),
+    }),
+  smsMarkRead: (id: string, read: boolean) =>
+    apiJSON<{ ok: boolean }>(`/api/sms/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+      body: JSON.stringify({ read }),
+    }),
+  smsAssignCard: (id: string, iccid: string) =>
+    apiJSON<{ ok: boolean }>(`/api/sms/${encodeURIComponent(id)}/card`, {
+      method: "PATCH",
+      body: JSON.stringify({ iccid }),
+    }),
+  smsDelete: (id: string) =>
+    apiJSON<{ ok: boolean }>(`/api/sms/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 
   async downloadProfile(
     req: {
