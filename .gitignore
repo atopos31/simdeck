@@ -1,0 +1,17 @@
+# Binaries and build outputs
+/simdeck
+/dist/
+*.apk
+*.ipk
+*.tar.gz
+
+# Frontend dependencies & build
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Local test / env / scratch
+.DS_Store
+*.log
+.env
+.env.*
