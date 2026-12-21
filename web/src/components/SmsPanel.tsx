@@ -154,10 +154,16 @@ export function SmsPanel({ profiles, hideSensitive, smsUnreadHint, t, onToast }:
   }, [data?.messages, filterCard])
 
   const activeCardLabel = useMemo(() => {
-    if (data?.activeCard?.label) return data.activeCard.label
+    if (data?.activeCard?.label) {
+      const num = data.activeCard.msisdn
+      if (num) {
+        return `${data.activeCard.label} · ${hideSensitive ? maskPhone(num) : num}`
+      }
+      return data.activeCard.label
+    }
     const enabled = profiles.find((p) => p.profileState === "enabled")
     return enabled?.profileNickname || enabled?.profileName || enabled?.serviceProviderName || t.none
-  }, [data?.activeCard, profiles, t.none])
+  }, [data?.activeCard, profiles, hideSensitive, t.none])
 
   const handleSync = async () => {
     setSyncing(true)
@@ -401,20 +407,26 @@ export function SmsPanel({ profiles, hideSensitive, smsUnreadHint, t, onToast }:
                         <span
                           title={
                             hideSensitive
-                              ? `${cardLabel}`
-                              : `${cardLabel} (${msg.cardIccid})`
+                              ? `${cardLabel}${msg.cardMsisdn ? ` (${maskPhone(msg.cardMsisdn)})` : ""}`
+                              : `${cardLabel}${msg.cardMsisdn ? ` (${msg.cardMsisdn})` : ""} · ${msg.cardIccid}`
                           }
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium max-w-[180px]",
+                            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium max-w-[205px]",
                             cardBadgeClass(msg.cardIccid)
                           )}
                         >
                           <CreditCard className="size-2.5 shrink-0" />
                           <span className="truncate">{cardLabel}</span>
-                          {!hideSensitive && (
-                            <span className="font-mono text-[9px] opacity-70 shrink-0">
-                              ·{msg.cardIccid.slice(-4)}
+                          {msg.cardMsisdn ? (
+                            <span className="font-mono text-[9px] opacity-80 shrink-0">
+                              · {hideSensitive ? maskPhone(msg.cardMsisdn) : msg.cardMsisdn}
                             </span>
+                          ) : (
+                            !hideSensitive && (
+                              <span className="font-mono text-[9px] opacity-70 shrink-0">
+                                ·{msg.cardIccid.slice(-4)}
+                              </span>
+                            )
                           )}
                         </span>
                       ) : (

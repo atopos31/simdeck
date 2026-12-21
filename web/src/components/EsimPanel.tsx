@@ -26,15 +26,16 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { Input, Label, Progress, Switch } from "@/components/ui/form-primitives"
-import { api, type ChipResponse, type ProfileInfo } from "@/lib/api"
+import { api, type ChipResponse, type ProfileInfo, type SMSCardMeta } from "@/lib/api"
 import type { Messages } from "@/lib/i18n"
-import { formatBytes, maskSecret } from "@/lib/utils"
+import { formatBytes, maskPhone, maskSecret } from "@/lib/utils"
 
 interface Props {
   se: string
   onSelectSE: (se: string) => void
   chip: ChipResponse | null
   profiles: ProfileInfo[]
+  cardMeta: Record<string, SMSCardMeta>
   loading: boolean
   hideSensitive: boolean
   t: Messages
@@ -47,6 +48,7 @@ export function EsimPanel({
   onSelectSE,
   chip,
   profiles,
+  cardMeta,
   loading,
   hideSensitive,
   t,
@@ -58,11 +60,16 @@ export function EsimPanel({
   const [copiedEid, setCopiedEid] = useState(false)
   const [eidOverride, setEidOverride] = useState<boolean | null>(null)
   const [iccidOverrides, setIccidOverrides] = useState<Record<string, boolean>>({})
+  const [phoneOverrides, setPhoneOverrides] = useState<Record<string, boolean>>({})
 
   const eidMasked = eidOverride ?? hideSensitive
   const isIccidMasked = (iccid: string) => iccidOverrides[iccid] ?? hideSensitive
   const toggleIccidReveal = (iccid: string) => {
     setIccidOverrides((prev) => ({ ...prev, [iccid]: !(prev[iccid] ?? hideSensitive) }))
+  }
+  const isPhoneMasked = (iccid: string) => phoneOverrides[iccid] ?? hideSensitive
+  const togglePhoneReveal = (iccid: string) => {
+    setPhoneOverrides((prev) => ({ ...prev, [iccid]: !(prev[iccid] ?? hideSensitive) }))
   }
 
   // Download dialog state
@@ -78,9 +85,10 @@ export function EsimPanel({
   const [dlPercent, setDlPercent] = useState(0)
   const [dlStage, setDlStage] = useState("")
 
-  // Rename dialog state
+  // Edit dialog state (Nickname + Phone/MSISDN)
   const [renameTarget, setRenameTarget] = useState<ProfileInfo | null>(null)
   const [nicknameDraft, setNicknameDraft] = useState("")
+  const [msisdnDraft, setMsisdnDraft] = useState("")
 
   // Delete confirmation state
   const [deleteTarget, setDeleteTarget] = useState<ProfileInfo | null>(null)
@@ -150,9 +158,16 @@ export function EsimPanel({
     if (!renameTarget) return
     setBusyId(renameTarget.iccid)
     try {
-      const res = await api.setNickname(renameTarget.iccid, nicknameDraft, se)
-      if (!res.ok) throw new Error(`SetNickname returned code ${res.code}`)
-      onToast(t.toastNicknameUpdated)
+      const prevNick = renameTarget.profileNickname || ""
+      const prevMsisdn = cardMeta[renameTarget.iccid]?.msisdn || ""
+      if (nicknameDraft !== prevNick) {
+        const res = await api.setNickname(renameTarget.iccid, nicknameDraft, se)
+        if (!res.ok) throw new Error(`SetNickname returned code ${res.code}`)
+      }
+      if (msisdnDraft.trim() !== prevMsisdn) {
+        await api.setCardMsisdn(renameTarget.iccid, msisdnDraft.trim())
+      }
+      onToast(t.toastCardUpdated)
       setRenameTarget(null)
       await onRefresh()
     } catch (e) {
@@ -488,7 +503,59 @@ export function EsimPanel({
               </CardHeader>
 
               <CardContent className="space-y-4">
-                <div className="space-y-1 rounded-lg border border-white/8 bg-black/30 p-2.5 font-mono text-[11px] text-zinc-400">
+                <div className="space-y-1.5 rounded-lg border border-white/8 bg-black/30 p-2.5 font-mono text-[11px] text-zinc-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-500">{t.phoneRowLabel}</span>
+                    {cardMeta[p.iccid]?.msisdn ? (
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className="rounded border border-white/10 bg-white/5 px-1 py-0 text-[9px] text-zinc-400 shrink-0">
+                          {cardMeta[p.iccid]?.msisdnSource === "manual"
+                            ? t.phoneSourceManual
+                            : t.phoneSourceSim}
+                        </span>
+                        <span className="truncate text-sky-300">
+                          {isPhoneMasked(p.iccid)
+                            ? maskPhone(cardMeta[p.iccid].msisdn)
+                            : cardMeta[p.iccid].msisdn}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => togglePhoneReveal(p.iccid)}
+                          className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer shrink-0"
+                          title={isPhoneMasked(p.iccid) ? t.showPhone : t.hidePhone}
+                        >
+                          {isPhoneMasked(p.iccid) ? (
+                            <Eye className="size-3" />
+                          ) : (
+                            <EyeOff className="size-3" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(cardMeta[p.iccid].msisdn!).catch(() => {})
+                            onToast(t.copiedPhone)
+                          }}
+                          className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer shrink-0"
+                          title={t.copyPhone}
+                        >
+                          <Copy className="size-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenameTarget(p)
+                          setNicknameDraft(p.profileNickname || "")
+                          setMsisdnDraft("")
+                        }}
+                        className="text-[11px] text-zinc-500 hover:text-sky-300 transition-colors cursor-pointer"
+                      >
+                        {t.phoneAddPrompt}
+                      </button>
+                    )}
+                  </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-500">ICCID</span>
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -547,6 +614,7 @@ export function EsimPanel({
                     onClick={() => {
                       setRenameTarget(p)
                       setNicknameDraft(p.profileNickname || "")
+                      setMsisdnDraft(cardMeta[p.iccid]?.msisdn || "")
                     }}
                   >
                     <Pencil className="size-3.5" />
@@ -569,20 +637,37 @@ export function EsimPanel({
         })}
       </div>
 
-      {/* Nickname Dialog */}
+      {/* Edit Card Dialog (Nickname + Phone Number) */}
       <Dialog open={Boolean(renameTarget)} onOpenChange={(o) => !o && setRenameTarget(null)}>
-        <DialogContent>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md">
           <DialogHeader>
             <DialogTitle>{t.editNicknameTitle}</DialogTitle>
             <DialogDescription className="font-mono">
               {hideSensitive ? maskSecret(renameTarget?.iccid, 4, 4) : renameTarget?.iccid}
             </DialogDescription>
           </DialogHeader>
-          <Input
-            value={nicknameDraft}
-            onChange={(e) => setNicknameDraft(e.target.value)}
-            placeholder={t.nicknamePlaceholder}
-          />
+          <div className="space-y-3 py-1">
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-nickname">{t.nicknameLabel}</Label>
+              <Input
+                id="edit-nickname"
+                value={nicknameDraft}
+                onChange={(e) => setNicknameDraft(e.target.value)}
+                placeholder={t.nicknamePlaceholder}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-msisdn">{t.phoneLabel}</Label>
+              <Input
+                id="edit-msisdn"
+                value={msisdnDraft}
+                onChange={(e) => setMsisdnDraft(e.target.value)}
+                placeholder={t.phonePlaceholder}
+                className="font-mono"
+              />
+              <p className="text-[11px] text-zinc-500">{t.phoneHint}</p>
+            </div>
+          </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setRenameTarget(null)}>{t.cancel}</Button>
             <Button onClick={handleRename} disabled={busyId !== null}>{t.save}</Button>

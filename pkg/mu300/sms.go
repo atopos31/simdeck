@@ -30,14 +30,16 @@ const (
 	DefaultSMSStorageNotePath = "/run/mu300-sms-storage"
 )
 
-// SMSCardMeta describes a known SIM / eSIM profile for SMS attribution.
+// SMSCardMeta describes a known SIM / eSIM profile for SMS attribution and phone number caching.
 type SMSCardMeta struct {
-	ICCID       string `json:"iccid"`
-	Nickname    string `json:"nickname,omitempty"`
-	Provider    string `json:"provider,omitempty"`
-	ProfileName string `json:"profileName,omitempty"`
-	Label       string `json:"label"`
-	UpdatedAt   int64  `json:"updatedAt,omitempty"`
+	ICCID        string `json:"iccid"`
+	Nickname     string `json:"nickname,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+	ProfileName  string `json:"profileName,omitempty"`
+	Label        string `json:"label"`
+	MSISDN       string `json:"msisdn,omitempty"`
+	MSISDNSource string `json:"msisdnSource,omitempty"` // "sim" or "manual"
+	UpdatedAt    int64  `json:"updatedAt,omitempty"`
 }
 
 // SMSMessage represents a decoded SMS from mu300-smsd's pool enriched with SIM card attribution.
@@ -57,6 +59,7 @@ type SMSMessage struct {
 	CardICCID    string `json:"cardIccid,omitempty"`
 	CardLabel    string `json:"cardLabel,omitempty"`
 	CardProvider string `json:"cardProvider,omitempty"`
+	CardMSISDN   string `json:"cardMsisdn,omitempty"`
 	CardSource   string `json:"cardSource,omitempty"` // "live", "sent", "manual", "historical"
 }
 
@@ -167,20 +170,29 @@ func (m *SMSManager) Start(ctx context.Context) {
 	}
 }
 
-// Bootstrap initializes the baseline on first run and caches the current active ICCID.
+// Bootstrap initializes the baseline on first run and caches the current active ICCID & MSISDN.
 func (m *SMSManager) Bootstrap(ctx context.Context) {
 	iccid := m.queryActiveICCID(ctx)
+	msisdn := ""
+	if iccid != "" {
+		msisdn = m.queryActiveMSISDN(ctx)
+	}
 	msgs, _ := m.readPoolMessages()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	dirty := false
 	if iccid != "" {
 		m.activeICCID = iccid
-		m.ensureKnownCardLocked(iccid)
+		if m.ensureKnownCardLocked(iccid) {
+			dirty = true
+		}
+		if m.applySimMSISDNLocked(iccid, msisdn) {
+			dirty = true
+		}
 	}
 
-	dirty := false
 	if !m.meta.Initialized {
 		for _, msg := range msgs {
 			m.meta.BaselineIDs[msg.ID] = true
@@ -249,6 +261,8 @@ func (m *SMSManager) SyncProfiles(profiles []euicc.ProfileInfo) {
 			UpdatedAt:   now,
 		}
 		prev, exists := m.meta.KnownCards[iccid]
+		next.MSISDN = prev.MSISDN
+		next.MSISDNSource = prev.MSISDNSource
 		if !exists || prev.Label != next.Label || prev.Provider != next.Provider || prev.Nickname != next.Nickname {
 			m.meta.KnownCards[iccid] = next
 			dirty = true
@@ -268,7 +282,7 @@ func (m *SMSManager) SnapshotBeforeSwitch(ctx context.Context) {
 	_ = m.ScanAndTag(ctx, true)
 }
 
-// RefreshActiveCard updates the active SIM ICCID after switching eSIM profiles.
+// RefreshActiveCard updates the active SIM ICCID and reads its EF_MSISDN (AT+CNUM).
 func (m *SMSManager) RefreshActiveCard(ctx context.Context, hintICCID string) {
 	iccid := m.queryActiveICCID(ctx)
 	if iccid == "" {
@@ -277,11 +291,55 @@ func (m *SMSManager) RefreshActiveCard(ctx context.Context, hintICCID string) {
 	if iccid == "" {
 		return
 	}
+	msisdn := m.queryActiveMSISDN(ctx)
+
 	m.mu.Lock()
 	m.activeICCID = iccid
-	m.ensureKnownCardLocked(iccid)
-	_ = m.saveMetaLocked()
+	dirty := m.ensureKnownCardLocked(iccid)
+	if m.applySimMSISDNLocked(iccid, msisdn) {
+		dirty = true
+	}
+	if dirty {
+		_ = m.saveMetaLocked()
+	}
 	m.mu.Unlock()
+}
+
+// SetCardMSISDN saves or clears a manual phone number for a card identified by ICCID.
+func (m *SMSManager) SetCardMSISDN(iccid, msisdn string) error {
+	normICCID := NormalizeICCID(iccid)
+	if normICCID == "" {
+		return fmt.Errorf("invalid iccid %q", iccid)
+	}
+	normNum, err := NormalizeMSISDN(msisdn)
+	if err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureKnownCardLocked(normICCID)
+	c := m.meta.KnownCards[normICCID]
+	c.MSISDN = normNum
+	if normNum == "" {
+		c.MSISDNSource = ""
+	} else {
+		c.MSISDNSource = "manual"
+	}
+	c.UpdatedAt = time.Now().Unix()
+	m.meta.KnownCards[normICCID] = c
+	return m.saveMetaLocked()
+}
+
+// CardMetaMap returns a snapshot copy of all known cards keyed by ICCID.
+func (m *SMSManager) CardMetaMap() map[string]SMSCardMeta {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]SMSCardMeta, len(m.meta.KnownCards))
+	for k, v := range m.meta.KnownCards {
+		out[k] = v
+	}
+	return out
 }
 
 // ScanAndTag inspects the SMS pool directory and tags any newly arrived messages
@@ -408,6 +466,7 @@ func (m *SMSManager) List(ctx context.Context, filterCard string) (*SMSListRespo
 			if card, ok := m.meta.KnownCards[tag.ICCID]; ok {
 				msg.CardLabel = card.Label
 				msg.CardProvider = card.Provider
+				msg.CardMSISDN = card.MSISDN
 			} else {
 				msg.CardLabel = fallbackCardLabel(tag.ICCID)
 			}
@@ -618,6 +677,18 @@ func (m *SMSManager) queryActiveICCID(ctx context.Context) string {
 	return ""
 }
 
+func (m *SMSManager) queryActiveMSISDN(ctx context.Context) string {
+	for _, at := range []ATCommander{m.telAT, m.primAT} {
+		if at == nil {
+			continue
+		}
+		if num := ReadActiveMSISDN(ctx, at); num != "" {
+			return num
+		}
+	}
+	return ""
+}
+
 func (m *SMSManager) readPoolMessages() ([]SMSMessage, error) {
 	msgDir := filepath.Join(m.poolDir, "msg")
 	entries, err := os.ReadDir(msgDir)
@@ -661,9 +732,9 @@ func (m *SMSManager) updateUnreadLocked(msgs []SMSMessage) {
 	m.unreadCount.Store(int32(n))
 }
 
-func (m *SMSManager) ensureKnownCardLocked(iccid string) {
+func (m *SMSManager) ensureKnownCardLocked(iccid string) bool {
 	if iccid == "" {
-		return
+		return false
 	}
 	if _, ok := m.meta.KnownCards[iccid]; !ok {
 		m.meta.KnownCards[iccid] = SMSCardMeta{
@@ -671,7 +742,31 @@ func (m *SMSManager) ensureKnownCardLocked(iccid string) {
 			Label:     fallbackCardLabel(iccid),
 			UpdatedAt: time.Now().Unix(),
 		}
+		return true
 	}
+	return false
+}
+
+func (m *SMSManager) applySimMSISDNLocked(iccid, msisdn string) bool {
+	if iccid == "" || msisdn == "" {
+		return false
+	}
+	c, ok := m.meta.KnownCards[iccid]
+	if !ok {
+		return false
+	}
+	// Never overwrite a user's manual override.
+	if c.MSISDNSource == "manual" && c.MSISDN != "" {
+		return false
+	}
+	if c.MSISDN == msisdn && c.MSISDNSource == "sim" {
+		return false
+	}
+	c.MSISDN = msisdn
+	c.MSISDNSource = "sim"
+	c.UpdatedAt = time.Now().Unix()
+	m.meta.KnownCards[iccid] = c
+	return true
 }
 
 func (m *SMSManager) loadMetaLocked() {
@@ -772,6 +867,99 @@ func ReadActiveICCID(ctx context.Context, at ATCommander) string {
 		return ""
 	}
 	return ParseCCIDLines(lines)
+}
+
+// ReadActiveMSISDN queries AT+CNUM (EF_MSISDN on the active SIM) and returns
+// the normalized subscriber phone number, or "" if the SIM has no EF_MSISDN.
+func ReadActiveMSISDN(ctx context.Context, at ATCommander) string {
+	lines, err := at.SendAT(ctx, "AT+CNUM", 3*time.Second)
+	if err != nil {
+		return ""
+	}
+	return ParseCNUMLines(lines)
+}
+
+// ParseCNUMLines parses +CNUM: "<alpha>","<number>",<type> responses from AT+CNUM.
+func ParseCNUMLines(lines []string) string {
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		upper := strings.ToUpper(line)
+		if !strings.HasPrefix(upper, "+CNUM:") {
+			continue
+		}
+		rest := strings.TrimSpace(line[len("+CNUM:"):])
+		parts := splitATCSV(rest)
+		if len(parts) < 2 {
+			continue
+		}
+		num := strings.Trim(strings.TrimSpace(parts[1]), `"`)
+		if num == "" {
+			continue
+		}
+		numType := 0
+		if len(parts) >= 3 {
+			numType, _ = strconv.Atoi(strings.TrimSpace(parts[2]))
+		}
+		if numType == 145 && !strings.HasPrefix(num, "+") {
+			num = "+" + num
+		}
+		if norm, err := NormalizeMSISDN(num); err == nil && norm != "" {
+			return norm
+		}
+	}
+	return ""
+}
+
+// NormalizeMSISDN cleans formatting characters (spaces/hyphens/parens) and validates
+// an optional subscriber phone number. Empty input returns ("", nil) to allow clearing.
+func NormalizeMSISDN(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	var b strings.Builder
+	for i, r := range s {
+		switch {
+		case r == '+' && b.Len() == 0:
+			b.WriteRune(r)
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == ' ' || r == '-' || r == '(' || r == ')':
+			continue
+		default:
+			return "", fmt.Errorf("invalid character %q at index %d in phone number", r, i)
+		}
+	}
+	out := b.String()
+	digits := strings.TrimPrefix(out, "+")
+	if len(digits) < 4 || len(digits) > 20 {
+		return "", fmt.Errorf("phone number length out of range")
+	}
+	return out, nil
+}
+
+func splitATCSV(s string) []string {
+	var out []string
+	var cur strings.Builder
+	inQuote := false
+	for _, r := range s {
+		switch r {
+		case '"':
+			inQuote = !inQuote
+			cur.WriteRune(r)
+		case ',':
+			if inQuote {
+				cur.WriteRune(r)
+			} else {
+				out = append(out, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	out = append(out, cur.String())
+	return out
 }
 
 // ParseCCIDLines extracts and normalizes an ICCID from AT+CCID / AT+ICCID output.

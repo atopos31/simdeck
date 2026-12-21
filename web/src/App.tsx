@@ -26,10 +26,11 @@ import {
   type HealthResponse,
   type NotificationMetadata,
   type ProfileInfo,
+  type SMSCardMeta,
   type TelemetrySnapshot,
 } from "@/lib/api"
 import { detectInitialLang, MESSAGES, type Lang } from "@/lib/i18n"
-import { formatBytes, formatUptime } from "@/lib/utils"
+import { formatBytes, formatUptime, maskPhone } from "@/lib/utils"
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(detectInitialLang)
@@ -55,6 +56,7 @@ export default function App() {
   const [chip, setChip] = useState<ChipResponse | null>(null)
   const [profiles, setProfiles] = useState<ProfileInfo[]>([])
   const [notifications, setNotifications] = useState<NotificationMetadata[]>([])
+  const [cardMeta, setCardMeta] = useState<Record<string, SMSCardMeta>>({})
   const [esimLoading, setEsimLoading] = useState(false)
   const [hideSensitive, setHideSensitive] = useState(true)
 
@@ -74,6 +76,7 @@ export default function App() {
       setChip(data.chip)
       setProfiles(data.profiles ?? [])
       setNotifications(data.notifications ?? [])
+      setCardMeta(data.cardMeta ?? {})
     } catch (e) {
       showToast(MESSAGES[lang].toastEuiccErr((e as Error).message), true)
     } finally {
@@ -235,7 +238,11 @@ export default function App() {
                   {activeProfile?.profileNickname || activeProfile?.profileName || t.none}
                 </div>
                 <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-500">
-                  {activeProfile?.serviceProviderName || t.installedCount(profiles.length)}
+                  {activeProfile && cardMeta[activeProfile.iccid]?.msisdn
+                    ? hideSensitive
+                      ? maskPhone(cardMeta[activeProfile.iccid].msisdn)
+                      : cardMeta[activeProfile.iccid].msisdn
+                    : activeProfile?.serviceProviderName || t.installedCount(profiles.length)}
                 </div>
               </CardContent>
             </Card>
@@ -338,6 +345,7 @@ export default function App() {
                   onSelectSE={setSE}
                   chip={chip}
                   profiles={profiles}
+                  cardMeta={cardMeta}
                   loading={esimLoading}
                   hideSensitive={hideSensitive}
                   t={t}

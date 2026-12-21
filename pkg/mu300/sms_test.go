@@ -40,10 +40,23 @@ length: 48
 	}
 }
 
-func TestParseCCIDLines(t *testing.T) {
+func TestParseCCIDAndCNUMLines(t *testing.T) {
 	got := mu300.ParseCCIDLines([]string{`+CCID: "8900000000000000001F"`})
 	if got != "8900000000000000001" {
 		t.Fatalf("ParseCCIDLines = %q, want 8900000000000000001", got)
+	}
+
+	if num := mu300.ParseCNUMLines([]string{`+CNUM: "","447700900123",145`}); num != "+447700900123" {
+		t.Fatalf("ParseCNUMLines intl = %q, want +447700900123", num)
+	}
+	if num := mu300.ParseCNUMLines([]string{`+CNUM: "Main Line","+447700900123",145`}); num != "+447700900123" {
+		t.Fatalf("ParseCNUMLines already-plus = %q, want +447700900123", num)
+	}
+	if num := mu300.ParseCNUMLines([]string{`+CNUM: "","",129`}); num != "" {
+		t.Fatalf("ParseCNUMLines empty = %q, want empty", num)
+	}
+	if norm, err := mu300.NormalizeMSISDN("+44 7700-900123"); err != nil || norm != "+447700900123" {
+		t.Fatalf("NormalizeMSISDN = %q, %v", norm, err)
 	}
 }
 
@@ -61,12 +74,20 @@ func TestSMSManagerCardAttribution(t *testing.T) {
 	}
 
 	activeICCID := "8900000000000000001"
+	activeMSISDN := "447700900101"
 	at := &fakeAT{
 		reply: func(cmd string) ([]string, error) {
-			if cmd == "AT+CCID" {
+			switch cmd {
+			case "AT+CCID":
 				return []string{`+CCID: "` + activeICCID + `F"`}, nil
+			case "AT+CNUM":
+				if activeMSISDN == "" {
+					return nil, nil
+				}
+				return []string{`+CNUM: "","` + activeMSISDN + `",145`}, nil
+			default:
+				return nil, nil
 			}
-			return nil, nil
 		},
 	}
 
@@ -90,9 +111,23 @@ func TestSMSManagerCardAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Switch SIM to Card 2 and receive another SMS.
+	// Switch SIM to Card 2 (no EF_MSISDN) and receive another SMS.
 	activeICCID = "8900000000000000002"
+	activeMSISDN = ""
 	mgr.RefreshActiveCard(ctx, activeICCID)
+
+	// Card 1 must retain its cached SIM MSISDN even after switching to Card 2!
+	metaMap := mgr.CardMetaMap()
+	if metaMap["8900000000000000001"].MSISDN != "+447700900101" || metaMap["8900000000000000001"].MSISDNSource != "sim" {
+		t.Fatalf("Card 1 lost cached MSISDN after switch: %+v", metaMap["8900000000000000001"])
+	}
+	// Manual override on Card 2 persists.
+	if err := mgr.SetCardMSISDN("8900000000000000002", "+65 9000-0102"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgr.CardMetaMap()["8900000000000000002"]; got.MSISDN != "+6590000102" || got.MSISDNSource != "manual" {
+		t.Fatalf("Card 2 manual MSISDN mismatch: %+v", got)
+	}
 	msg3 := "id: 000003\ndir: mt\nstatus: unread\nfrom: RoamTel\nscts: 2026-12-21 12:05:00\nreceived: 1700000300\nfingerprint: fp-card2\n\nWelcome to Singapore!\n"
 	if err := os.WriteFile(filepath.Join(msgDir, "000003"), []byte(msg3), 0o600); err != nil {
 		t.Fatal(err)

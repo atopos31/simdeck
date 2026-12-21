@@ -69,6 +69,7 @@ func (s *appServer) routes() http.Handler {
 	mux.HandleFunc("POST /api/esim/profiles/{id}/disable", s.handleProfileDisable)
 	mux.HandleFunc("DELETE /api/esim/profiles/{id}", s.handleProfileDelete)
 	mux.HandleFunc("PATCH /api/esim/profiles/{id}/nickname", s.handleProfileNickname)
+	mux.HandleFunc("PATCH /api/esim/profiles/{id}/msisdn", s.handleProfileMSISDN)
 	mux.HandleFunc("POST /api/esim/download", s.handleProfileDownload)
 
 	mux.HandleFunc("GET /api/esim/notifications", s.handleNotificationsList)
@@ -217,6 +218,7 @@ func (s *appServer) handleOverview(w http.ResponseWriter, r *http.Request) {
 			"chip":          s.demoState.chipInfo(se),
 			"profiles":      s.demoState.profilesList(),
 			"notifications": s.demoState.notificationsList(),
+			"cardMeta":      s.demoState.cardMetaMap(),
 		})
 		return
 	}
@@ -259,6 +261,10 @@ func (s *appServer) handleOverview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
+	if s.sms != nil {
+		s.sms.RefreshActiveCard(r.Context(), "")
+		payload["cardMeta"] = s.sms.CardMetaMap()
+	}
 	writeJSON(w, http.StatusOK, payload)
 }
 
@@ -297,7 +303,10 @@ func (s *appServer) handleChipInfo(w http.ResponseWriter, r *http.Request) {
 func (s *appServer) handleProfilesList(w http.ResponseWriter, r *http.Request) {
 	se := r.URL.Query().Get("se")
 	if s.demo {
-		writeJSON(w, http.StatusOK, map[string]any{"profiles": s.demoState.profilesList()})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"profiles": s.demoState.profilesList(),
+			"cardMeta": s.demoState.cardMetaMap(),
+		})
 		return
 	}
 	var profiles []euicc.ProfileInfo
@@ -310,10 +319,13 @@ func (s *appServer) handleProfilesList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
+	resp := map[string]any{"profiles": profiles}
 	if s.sms != nil {
 		s.sms.SyncProfiles(profiles)
+		s.sms.RefreshActiveCard(r.Context(), "")
+		resp["cardMeta"] = s.sms.CardMetaMap()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"profiles": profiles})
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *appServer) handleProfileEnable(w http.ResponseWriter, r *http.Request) {
@@ -816,15 +828,47 @@ func (s *appServer) handleSMSDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *appServer) handleProfileMSISDN(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		MSISDN string `json:"msisdn"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if s.demo {
+		if err := s.demoState.setCardMSISDN(id, body.MSISDN); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if err := s.sms.SetCardMSISDN(id, body.MSISDN); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if strings.TrimSpace(body.MSISDN) == "" {
+		// If cleared and this card is active, re-read SIM EF_MSISDN if present.
+		s.sms.RefreshActiveCard(r.Context(), "")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 // demoBackend provides realistic live animated data when running outside an F50.
 type demoBackend struct {
-	mu       sync.Mutex
-	started  time.Time
-	tick     int
-	plmn     string
-	profiles []euicc.ProfileInfo
-	notifs   []euicc.NotificationMetadata
-	messages []mu300.SMSMessage
+	mu          sync.Mutex
+	started     time.Time
+	tick        int
+	plmn        string
+	profiles    []euicc.ProfileInfo
+	notifs      []euicc.NotificationMetadata
+	messages    []mu300.SMSMessage
+	cardNumbers map[string]struct {
+		msisdn string
+		source string
+	}
 }
 
 func newDemoBackend() *demoBackend {
@@ -913,6 +957,13 @@ func newDemoBackend() *demoBackend {
 				OTPCode:  "739204",
 				CardSource: "historical",
 			},
+		},
+		cardNumbers: map[string]struct {
+			msisdn string
+			source string
+		}{
+			"8900000000000000001": {msisdn: "+447700900101", source: "sim"},
+			"8900000000000000002": {msisdn: "+6590000102", source: "manual"},
 		},
 	}
 }
@@ -1205,12 +1256,15 @@ func (d *demoBackend) smsList(filterCard string) *mu300.SMSListResponse {
 		if label == "" {
 			label = p.ProfileName
 		}
+		cn := d.cardNumbers[p.ICCID]
 		meta := mu300.SMSCardMeta{
-			ICCID:       p.ICCID,
-			Nickname:    p.ProfileNickname,
-			Provider:    p.ServiceProviderName,
-			ProfileName: p.ProfileName,
-			Label:       label,
+			ICCID:        p.ICCID,
+			Nickname:     p.ProfileNickname,
+			Provider:     p.ServiceProviderName,
+			ProfileName:  p.ProfileName,
+			Label:        label,
+			MSISDN:       cn.msisdn,
+			MSISDNSource: cn.source,
 		}
 		known = append(known, meta)
 		byICCID[p.ICCID] = meta
@@ -1226,6 +1280,7 @@ func (d *demoBackend) smsList(filterCard string) *mu300.SMSListResponse {
 			if c, ok := byICCID[m.CardICCID]; ok {
 				m.CardLabel = c.Label
 				m.CardProvider = c.Provider
+				m.CardMSISDN = c.MSISDN
 			}
 		}
 		if filterCard == "untagged" && m.CardICCID != "" {
@@ -1329,5 +1384,46 @@ func (d *demoBackend) sendSMS(number, text string) error {
 		CardSource:   "sent",
 	}
 	d.messages = append([]mu300.SMSMessage{msg}, d.messages...)
+	return nil
+}
+
+func (d *demoBackend) cardMetaMap() map[string]mu300.SMSCardMeta {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make(map[string]mu300.SMSCardMeta, len(d.profiles))
+	for _, p := range d.profiles {
+		label := p.ProfileNickname
+		if label == "" {
+			label = p.ProfileName
+		}
+		cn := d.cardNumbers[p.ICCID]
+		out[p.ICCID] = mu300.SMSCardMeta{
+			ICCID:        p.ICCID,
+			Nickname:     p.ProfileNickname,
+			Provider:     p.ServiceProviderName,
+			ProfileName:  p.ProfileName,
+			Label:        label,
+			MSISDN:       cn.msisdn,
+			MSISDNSource: cn.source,
+		}
+	}
+	return out
+}
+
+func (d *demoBackend) setCardMSISDN(iccid, msisdn string) error {
+	norm, err := mu300.NormalizeMSISDN(msisdn)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if norm == "" {
+		delete(d.cardNumbers, iccid)
+		return nil
+	}
+	d.cardNumbers[iccid] = struct {
+		msisdn string
+		source string
+	}{msisdn: norm, source: "manual"}
 	return nil
 }

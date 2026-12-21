@@ -177,6 +177,8 @@ export interface SMSCardMeta {
   provider?: string
   profileName?: string
   label: string
+  msisdn?: string
+  msisdnSource?: "sim" | "manual" | string
   updatedAt?: number
 }
 
@@ -195,6 +197,7 @@ export interface SMSMessage {
   cardIccid?: string
   cardLabel?: string
   cardProvider?: string
+  cardMsisdn?: string
   cardSource?: "live" | "sent" | "manual" | "historical" | string
 }
 
@@ -233,6 +236,7 @@ export interface EsimOverviewResponse {
   chip: ChipResponse
   profiles: ProfileInfo[]
   notifications: NotificationMetadata[]
+  cardMeta?: Record<string, SMSCardMeta>
 }
 
 export const api = {
@@ -262,6 +266,11 @@ export const api = {
     apiJSON<{ ok: boolean; code: number }>(
       `/api/esim/profiles/${encodeURIComponent(id)}/nickname?se=${encodeURIComponent(se)}`,
       { method: "PATCH", body: JSON.stringify({ nickname }) }
+    ),
+  setCardMsisdn: (id: string, msisdn: string) =>
+    apiJSON<{ ok: boolean }>(
+      `/api/esim/profiles/${encodeURIComponent(id)}/msisdn`,
+      { method: "PATCH", body: JSON.stringify({ msisdn }) }
     ),
   notifications: (se = "default") =>
     apiJSON<{ notifications: NotificationMetadata[] }>(

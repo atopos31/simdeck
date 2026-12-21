@@ -109,7 +109,20 @@ export interface Messages {
   showIccid: string
   hideIccid: string
   editNicknameTitle: string
+  nicknameLabel: string
   nicknamePlaceholder: string
+  phoneLabel: string
+  phonePlaceholder: string
+  phoneHint: string
+  phoneRowLabel: string
+  phoneAddPrompt: string
+  phoneSourceSim: string
+  phoneSourceManual: string
+  showPhone: string
+  hidePhone: string
+  copyPhone: string
+  copiedPhone: string
+  toastCardUpdated: string
   save: string
   deleteConfirmTitle: string
   deleteConfirmDesc: (name: string) => string
@@ -288,8 +301,21 @@ export const MESSAGES: Record<Lang, Messages> = {
     deleteProfile: "删除配置",
     showIccid: "显示 ICCID",
     hideIccid: "隐藏 ICCID",
-    editNicknameTitle: "修改 eSIM 备注名",
+    editNicknameTitle: "编辑卡片信息",
+    nicknameLabel: "卡片备注名（写入 eUICC）",
     nicknamePlaceholder: "例如：英国漫游 / 备用新加坡",
+    phoneLabel: "本卡手机号（可选，留空则尝试自动读取 SIM）",
+    phonePlaceholder: "例如 +447700900101",
+    phoneHint: "激活过的卡会自动读取 EF_MSISDN 并记住；未写号卡可在此手动填写。",
+    phoneRowLabel: "PHONE",
+    phoneAddPrompt: "+ 添加手机号",
+    phoneSourceSim: "SIM",
+    phoneSourceManual: "手动",
+    showPhone: "显示手机号",
+    hidePhone: "隐藏手机号",
+    copyPhone: "复制手机号",
+    copiedPhone: "已复制手机号",
+    toastCardUpdated: "卡片信息已更新",
     save: "保存",
     deleteConfirmTitle: "确认删除此 eSIM？",
     deleteConfirmDesc: (name) =>
@@ -470,8 +496,21 @@ export const MESSAGES: Record<Lang, Messages> = {
     deleteProfile: "Delete profile",
     showIccid: "Reveal ICCID",
     hideIccid: "Mask ICCID",
-    editNicknameTitle: "Edit Profile Nickname",
+    editNicknameTitle: "Edit Card Details",
+    nicknameLabel: "Profile Nickname (stored on eUICC)",
     nicknamePlaceholder: "e.g. Travel UK / Backup SG",
+    phoneLabel: "Phone Number / MSISDN (optional, leave empty to auto-read SIM)",
+    phonePlaceholder: "e.g. +447700900101",
+    phoneHint: "Auto-read from SIM EF_MSISDN when active and cached across card switches.",
+    phoneRowLabel: "PHONE",
+    phoneAddPrompt: "+ Add number",
+    phoneSourceSim: "SIM",
+    phoneSourceManual: "Manual",
+    showPhone: "Reveal phone number",
+    hidePhone: "Mask phone number",
+    copyPhone: "Copy phone number",
+    copiedPhone: "Copied phone number",
+    toastCardUpdated: "Card details updated",
     save: "Save",
     deleteConfirmTitle: "Delete eSIM Profile?",
     deleteConfirmDesc: (name) =>
