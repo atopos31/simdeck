@@ -224,7 +224,7 @@ export default function App() {
       {/* Floating Global Toast (always visible) */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 max-w-md rounded-lg border px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-md ${
+          className={`fixed bottom-5 right-5 z-50 max-w-md rounded-lg border px-4 py-3 text-xs font-medium shadow-2xl ${
             toast.isError
               ? "border-rose-500/50 bg-[#1B0B10]/95 text-rose-200"
               : "border-emerald-500/50 bg-[#081A14]/95 text-emerald-200"

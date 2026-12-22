@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useRef } from "react"
-import { ArrowDown, ArrowUp, Laptop, Radio, Router, Signal } from "lucide-react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { ArrowDown, ArrowUp, Laptop, Radio, Router, Signal, Sparkles } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
 import type { ConnectedClient, TelemetrySnapshot } from "@/lib/api"
@@ -275,6 +275,26 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
   const trunkArcY = F50_Y - 22
   const trunkMainPath = `M ${trunkX1} ${F50_Y} Q ${trunkMidX} ${trunkArcY} ${trunkX2} ${TOWER_Y}`
 
+  const [motionEnabled, setMotionEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("simdeck.motion") === "1"
+    } catch {
+      return false
+    }
+  })
+
+  const toggleMotion = () => {
+    setMotionEnabled((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem("simdeck.motion", next ? "1" : "0")
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const fxStateRef = useRef<FxState>({
     isOnline,
@@ -315,26 +335,25 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
     })),
   }
 
-  // Lightweight 24 FPS Canvas overlay for photons, radar sweep, and pulse ring.
-  // Eliminates main-thread SVG SMIL + feGaussianBlur CPU burn and pauses when tab is hidden.
+  // Optional 15 FPS interval-driven Canvas overlay (OFF by default for ~0% idle CPU).
+  // Uses setInterval instead of requestAnimationFrame to avoid 60-120Hz main-thread wakeups.
   useEffect(() => {
+    if (!motionEnabled) return
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext("2d")
     if (!ctx) return
 
-    let rafId = 0
-    let lastDraw = 0
     let cssW = 0
     let cssH = 0
     let dpr = 1
-    const FRAME_INTERVAL_MS = 1000 / 24
+    const FRAME_INTERVAL_MS = 67 // ~15 FPS
 
     const syncSize = () => {
       const rect = canvas.getBoundingClientRect()
       cssW = Math.max(1, rect.width)
       cssH = Math.max(1, rect.height)
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+      dpr = Math.min(window.devicePixelRatio || 1, 1.25)
       const pw = Math.round(cssW * dpr)
       const ph = Math.round(cssH * dpr)
       if (canvas.width !== pw || canvas.height !== ph) {
@@ -347,11 +366,9 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
     const ro = new ResizeObserver(syncSize)
     ro.observe(canvas)
 
-    const draw = (now: number) => {
-      rafId = requestAnimationFrame(draw)
-      if (document.hidden || now - lastDraw < FRAME_INTERVAL_MS) return
-      lastDraw = now
-
+    const draw = () => {
+      if (document.hidden) return
+      const now = performance.now()
       const st = fxStateRef.current
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -453,20 +470,19 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
       }
     }
 
+    draw()
+    const timer = window.setInterval(draw, FRAME_INTERVAL_MS)
     const onVisibility = () => {
-      if (!document.hidden) {
-        lastDraw = 0
-      }
+      if (!document.hidden) draw()
     }
     document.addEventListener("visibilitychange", onVisibility)
-    rafId = requestAnimationFrame(draw)
 
     return () => {
-      cancelAnimationFrame(rafId)
+      window.clearInterval(timer)
       ro.disconnect()
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [])
+  }, [motionEnabled])
 
   return (
     <Card className="relative flex flex-1 min-h-0 flex-col justify-between overflow-hidden border-white/12 bg-gradient-to-b from-[#0A0F1A] via-[#070B12] to-[#05070B] p-0 gap-0">
@@ -527,6 +543,19 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
           <span>
             {t.quality} <strong className="text-emerald-300">{quality}%</strong>
           </span>
+          <button
+            type="button"
+            onClick={toggleMotion}
+            title={motionEnabled ? "Disable topology motion (Eco mode)" : "Enable topology motion"}
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] transition-colors ${
+              motionEnabled
+                ? "border-sky-400/40 bg-sky-500/15 text-sky-300"
+                : "border-white/10 bg-black/30 text-zinc-500 hover:border-white/20 hover:text-zinc-300"
+            }`}
+          >
+            <Sparkles className="size-2.5" />
+            <span>FX</span>
+          </button>
         </div>
       </div>
 
@@ -600,6 +629,18 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
                   strokeWidth="1.25"
                   strokeLinecap="round"
                 />
+                {!motionEnabled && c.active && (() => {
+                  const [dx, dy] = cubicPoint(0.42, x1 - 2.5, y1, x1 - 2.5, midY, x2 - 2.5, midY, x2 - 2.5, y2)
+                  const [ux, uy] = cubicPoint(0.58, x2 + 2.5, y2, x2 + 2.5, midY, x1 + 2.5, midY, x1 + 2.5, y1)
+                  return (
+                    <>
+                      <circle cx={dx} cy={dy} r="4.6" fill="rgba(56,189,248,0.18)" />
+                      <circle cx={dx} cy={dy} r="2.3" fill="#38BDF8" />
+                      <circle cx={ux} cy={uy} r="4.2" fill="rgba(16,185,129,0.18)" />
+                      <circle cx={ux} cy={uy} r="2.1" fill="#34D399" />
+                    </>
+                  )
+                })()}
                 <circle cx={x2} cy={y2} r="2.3" fill="#0B111E" stroke="rgba(148,163,184,0.65)" strokeWidth="1" />
               </g>
             )
@@ -628,6 +669,24 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
               strokeWidth="1.4"
               strokeLinecap="round"
             />
+            {!motionEnabled && isOnline && (() => {
+              const [dl1x, dl1y] = quadPoint(0.32, trunkX2, TOWER_Y - 3, trunkMidX, trunkArcY - 3, trunkX1, F50_Y - 3)
+              const [dl2x, dl2y] = quadPoint(0.72, trunkX2, TOWER_Y - 3, trunkMidX, trunkArcY - 3, trunkX1, F50_Y - 3)
+              const [ul1x, ul1y] = quadPoint(0.36, trunkX1, F50_Y + 3, trunkMidX, trunkArcY + 3, trunkX2, TOWER_Y + 3)
+              const [ul2x, ul2y] = quadPoint(0.74, trunkX1, F50_Y + 3, trunkMidX, trunkArcY + 3, trunkX2, TOWER_Y + 3)
+              return (
+                <>
+                  <circle cx={dl1x} cy={dl1y} r="5.5" fill="rgba(56,189,248,0.2)" />
+                  <circle cx={dl1x} cy={dl1y} r="2.6" fill="#38BDF8" />
+                  <circle cx={dl2x} cy={dl2y} r="5" fill="rgba(56,189,248,0.16)" />
+                  <circle cx={dl2x} cy={dl2y} r="2.2" fill="#7DD3FC" />
+                  <circle cx={ul1x} cy={ul1y} r="5" fill="rgba(16,185,129,0.2)" />
+                  <circle cx={ul1x} cy={ul1y} r="2.4" fill="#34D399" />
+                  <circle cx={ul2x} cy={ul2y} r="4.5" fill="rgba(16,185,129,0.15)" />
+                  <circle cx={ul2x} cy={ul2y} r="2" fill="#6EE7B7" />
+                </>
+              )
+            })()}
             <circle cx={trunkX1} cy={F50_Y} r="2.6" fill="#0B101B" stroke="#94A3B8" strokeWidth="1.2" />
 
             {/* Subtle speed readouts above/below the arc apex */}
@@ -1023,6 +1082,13 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
           {/* ================================================================ */}
           <g>
             <circle cx={TOWER_X} cy={TOWER_Y} r="90" fill="url(#towerGlow)" />
+            {!motionEnabled && (
+              <path
+                d={`M ${TOWER_X} ${TOWER_Y} L ${TOWER_X} ${TOWER_Y - 82} A 82 82 0 0 1 ${TOWER_X + 71} ${TOWER_Y - 41} Z`}
+                fill={signalColor}
+                fillOpacity="0.11"
+              />
+            )}
             {[30, 56, 82].map((r) => (
               <circle
                 key={r}
@@ -1101,11 +1167,13 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
             </text>
           </g>
         </svg>
-        <canvas
-          ref={canvasRef}
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full"
-        />
+        {motionEnabled && (
+          <canvas
+            ref={canvasRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          />
+        )}
       </div>
 
       {/* Bottom Live Throughput & Signal Telemetry Footer */}

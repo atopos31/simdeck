@@ -196,7 +196,7 @@ func (s *appServer) handleTelemetryStream(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ticker := time.NewTicker(1500 * time.Millisecond)
+	ticker := time.NewTicker(2000 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {

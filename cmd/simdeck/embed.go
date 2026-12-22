@@ -25,10 +25,16 @@ func spaHandler() http.Handler {
 		}
 		if f, err := sub.Open(cleanPath); err == nil {
 			_ = f.Close()
+			if strings.HasPrefix(cleanPath, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
 		// Fallback to index.html for SPA routes.
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/"
 		fileServer.ServeHTTP(w, r2)
