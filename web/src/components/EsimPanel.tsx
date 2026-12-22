@@ -286,9 +286,9 @@ export const EsimPanel = memo(function EsimPanel({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/8">
+          <div className="flex flex-col gap-2 pt-2 border-t border-white/8 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             {/* eSTK Multi-SE target switcher */}
-            <div className="inline-flex items-center rounded-md border border-white/12 bg-black/40 p-0.5 text-xs">
+            <div className="grid w-full grid-cols-3 items-center rounded-md border border-white/12 bg-black/40 p-0.5 text-xs sm:inline-flex sm:w-auto">
               {[
                 { key: "default", label: t.defaultSlot },
                 { key: "se0", label: "eSTK SE0" },
@@ -297,7 +297,7 @@ export const EsimPanel = memo(function EsimPanel({
                 <button
                   key={slot.key}
                   onClick={() => onSelectSE(slot.key)}
-                  className={`rounded px-2.5 py-1 font-mono transition cursor-pointer ${
+                  className={`rounded px-2 py-1.5 text-center font-mono transition cursor-pointer sm:px-2.5 sm:py-1 ${
                     se === slot.key
                       ? "bg-white text-zinc-950 font-semibold"
                       : "text-zinc-400 hover:text-white"
@@ -308,19 +308,19 @@ export const EsimPanel = memo(function EsimPanel({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button variant="outline" size="sm" onClick={handleRedial} disabled={redialing || busyId !== null}>
+            <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
+              <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={handleRedial} disabled={redialing || busyId !== null}>
                 <RefreshCw className={`size-3.5 ${redialing ? "animate-spin" : ""}`} />
                 {redialing ? t.redialingWan : t.redialWan}
               </Button>
-              <Button variant="outline" size="sm" onClick={onRefresh} disabled={loading}>
+              <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={onRefresh} disabled={loading}>
                 <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
                 {t.refresh}
               </Button>
 
               <Dialog open={dlOpen} onOpenChange={(o) => !dlRunning && setDlOpen(o)}>
               <DialogTrigger asChild>
-                <Button size="sm">
+                <Button size="sm" className="col-span-2 w-full sm:w-auto">
                   <Download className="size-3.5" />
                   {t.installEsim}
                 </Button>

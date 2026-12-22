@@ -266,10 +266,10 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
   }, [motionEnabled])
 
   return (
-    <Card className="relative flex flex-1 min-h-0 flex-col justify-between overflow-hidden border-white/12 bg-gradient-to-b from-[#0A0F1A] via-[#070B12] to-[#05070B] p-0 gap-0">
+    <Card className="relative flex flex-col justify-between overflow-hidden border-white/12 bg-gradient-to-b from-[#0A0F1A] via-[#070B12] to-[#05070B] p-0 gap-0 lg:flex-1 lg:min-h-0">
       {/* Top Mission Telemetry Strip */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
-        <div className="flex items-center gap-2.5">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-white/10 px-3 py-2 sm:px-4 sm:py-2.5">
+        <div className="flex items-center gap-2 sm:gap-2.5">
           <span className="relative flex size-2.5">
             <span
               className={`relative inline-flex size-2.5 rounded-full ${
@@ -297,7 +297,7 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3.5 font-mono text-xs text-zinc-400">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px] text-zinc-400 sm:gap-x-3.5 sm:text-xs">
           <span className="hidden md:inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/30 px-2.5 py-0.5 text-[10px]">
             <span className="inline-flex items-center gap-1 text-sky-300">
               <span className="size-1.5 rounded-full bg-sky-400" />
@@ -341,8 +341,8 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
       </div>
 
       {/* Main Starlink-Style Smooth Bezier Topology Canvas */}
-      <div className="relative flex flex-1 min-h-[220px] lg:min-h-0 w-full items-center justify-center overflow-hidden px-2">
-        <div ref={stageRef} className="relative h-full w-full">
+      <div className="relative flex w-full items-center justify-center overflow-hidden px-1.5 py-2 sm:px-2 lg:flex-1 lg:min-h-0 lg:py-0">
+        <div ref={stageRef} className="relative aspect-[860/395] w-full lg:aspect-auto lg:h-full">
         <svg
           viewBox="0 0 860 395"
           preserveAspectRatio="xMidYMid meet"
@@ -1085,28 +1085,40 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
       </div>
 
       {/* Bottom Live Throughput & Signal Telemetry Footer */}
-      <div className="shrink-0 grid grid-cols-1 gap-3 border-t border-white/10 bg-black/30 px-4 py-3 sm:grid-cols-3 sm:items-center">
-        <div className="flex items-center gap-6">
+      <div className="shrink-0 grid grid-cols-1 gap-2.5 border-t border-white/10 bg-black/30 px-3 py-2.5 sm:grid-cols-3 sm:items-center sm:gap-3 sm:px-4 sm:py-3">
+        <div className="flex items-center justify-between gap-4 sm:justify-start sm:gap-6">
           <div>
-            <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-zinc-400">
-              <ArrowDown className="size-3.5 text-sky-400" /> {t.downlink}
+            <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] uppercase tracking-wider text-zinc-400">
+              <ArrowDown className="size-3 sm:size-3.5 text-sky-400" /> {t.downlink}
             </div>
-            <div className="mt-0.5 font-mono text-lg font-semibold text-white tabular-nums">
+            <div className="mt-0.5 font-mono text-base sm:text-lg font-semibold text-white tabular-nums">
               {formatBitsPerSec(telemetry?.link.rxBps ?? 0)}
             </div>
           </div>
           <div>
-            <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-zinc-400">
-              <ArrowUp className="size-3.5 text-emerald-400" /> {t.uplink}
+            <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] uppercase tracking-wider text-zinc-400">
+              <ArrowUp className="size-3 sm:size-3.5 text-emerald-400" /> {t.uplink}
             </div>
-            <div className="mt-0.5 font-mono text-lg font-semibold text-white tabular-nums">
+            <div className="mt-0.5 font-mono text-base sm:text-lg font-semibold text-white tabular-nums">
               {formatBitsPerSec(telemetry?.link.txBps ?? 0)}
             </div>
           </div>
+          {/* Compact inline sparkline on mobile right next to DL/UL */}
+          <svg viewBox="0 0 320 54" className="h-9 w-28 shrink-0 sm:hidden">
+            <path d={sparkline.dlPath} fill="none" stroke="#38BDF8" strokeWidth="2.2" strokeLinecap="round" />
+            <path
+              d={sparkline.ulPath}
+              fill="none"
+              stroke="#10B981"
+              strokeWidth="1.6"
+              strokeOpacity="0.85"
+              strokeLinecap="round"
+            />
+          </svg>
         </div>
 
-        {/* Live throughput sparkline */}
-        <div className="flex flex-col items-start sm:items-center">
+        {/* Full-width throughput sparkline on tablet/desktop */}
+        <div className="hidden sm:flex flex-col items-center">
           <svg viewBox="0 0 320 54" className="h-11 w-full max-w-[320px]">
             <path d={sparkline.dlPath} fill="none" stroke="#38BDF8" strokeWidth="2" strokeLinecap="round" />
             <path
@@ -1120,7 +1132,7 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
           </svg>
         </div>
 
-        <div className="flex flex-wrap items-center justify-start gap-3.5 text-xs text-zinc-400 sm:justify-end">
+        <div className="flex flex-wrap items-center justify-start gap-x-3 gap-y-1.5 text-[11px] sm:text-xs text-zinc-400 sm:justify-end sm:gap-3.5">
           <span className="inline-flex items-center gap-1.5 font-mono">
             <Laptop className="size-3.5 text-sky-400" />
             {t.clientsCount(clients.length)}

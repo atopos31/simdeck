@@ -136,11 +136,11 @@ export default function App() {
   )
 
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden">
+    <div className="flex min-h-dvh w-full flex-col lg:h-dvh lg:w-screen lg:overflow-hidden">
       {/* Top Starlink-Style App Bar */}
-      <header className="shrink-0 z-30 border-b border-white/10 bg-[#05070B]/95">
-        <div className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5">
-          <div className="flex items-center gap-3 min-w-0">
+      <header className="sticky top-0 z-30 shrink-0 border-b border-white/10 bg-[#05070B]/95 lg:static">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-5 sm:py-2.5">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <img
               src="/favicon.svg"
               alt="SimDeck"
@@ -148,7 +148,7 @@ export default function App() {
             />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-bold tracking-[0.22em] text-white uppercase">
+                <span className="text-sm font-bold tracking-[0.2em] sm:tracking-[0.22em] text-white uppercase">
                   SIMDECK
                 </span>
                 <Badge variant="outline" className="font-mono text-[10px]">
@@ -160,11 +160,11 @@ export default function App() {
                   </Badge>
                 )}
               </div>
-              <p className="truncate text-[11px] text-zinc-400">{t.subtitle}</p>
+              <p className="truncate text-[10px] sm:text-[11px] text-zinc-400">{t.subtitle}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <div className="hidden items-center gap-5 font-mono text-xs text-zinc-400 xl:flex">
               <span>
                 {t.uptime}{" "}
@@ -225,7 +225,7 @@ export default function App() {
       {/* Floating Global Toast (always visible) */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 max-w-md rounded-lg border px-4 py-3 text-xs font-medium shadow-2xl ${
+          className={`fixed bottom-4 left-3 right-3 sm:left-auto sm:bottom-5 sm:right-5 sm:max-w-md z-50 rounded-lg border px-4 py-3 text-xs font-medium shadow-2xl ${
             toast.isError
               ? "border-rose-500/50 bg-[#1B0B10]/95 text-rose-200"
               : "border-emerald-500/50 bg-[#081A14]/95 text-emerald-200"
@@ -235,10 +235,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Split-Screen Desktop Web App Shell (zero outer page scroll) */}
-      <main className="grid flex-1 min-h-0 grid-cols-1 gap-3.5 overflow-y-auto p-3.5 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_410px] lg:overflow-hidden sm:p-4">
+      {/* Mobile: Smooth vertical flow; Desktop (lg+): Split-Screen Web App Shell (zero outer page scroll) */}
+      <main className="flex flex-1 flex-col gap-3 p-3 pb-8 sm:p-4 lg:grid lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_410px] lg:gap-3.5 lg:overflow-hidden lg:pb-4">
         {/* LEFT PANE: Starlink Live Link Topology + Pinned KPI Telemetry Strip */}
-        <section className="flex min-h-0 flex-col gap-3 lg:overflow-hidden">
+        <section className="flex flex-col gap-3 lg:min-h-0 lg:overflow-hidden">
           <StarlinkLinkViz
             telemetry={telemetry}
             history={history}
@@ -324,10 +324,10 @@ export default function App() {
           </div>
         </section>
 
-        {/* RIGHT PANE: Compact Docked Control & Management Inspector (internally scrollable) */}
-        <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-[#080C14]/95 shadow-xl">
-          <Tabs defaultValue="esim" className="flex flex-1 min-h-0 flex-col gap-0">
-            <div className="shrink-0 border-b border-white/10 bg-black/30 px-2.5 py-2">
+        {/* RIGHT PANE: Compact Docked Control & Management Inspector (internally scrollable on desktop) */}
+        <aside className="flex flex-col rounded-xl border border-white/10 bg-[#080C14]/95 shadow-xl lg:min-h-0 lg:overflow-hidden">
+          <Tabs defaultValue="esim" className="flex flex-1 flex-col gap-0 lg:min-h-0">
+            <div className="shrink-0 border-b border-white/10 bg-black/30 px-2 py-2 sm:px-2.5">
               <TabsList className="grid w-full grid-cols-4 h-9">
                 <TabsTrigger value="esim" className="px-1 text-[11px] gap-1">
                   <Cpu className="size-3.5 shrink-0" />
@@ -358,7 +358,7 @@ export default function App() {
               </TabsList>
             </div>
 
-            <div className="app-scroll flex-1 min-h-0 overflow-y-auto p-3">
+            <div className="app-scroll p-2.5 sm:p-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
               <TabsContent value="esim" className="mt-0">
                 <EsimPanel
                   key={`esim-${hideSensitive}`}

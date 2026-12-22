@@ -66,11 +66,18 @@
   }
 }
 
-/* Native web-app viewport lock on desktop + subtle dark scrollbar for panel drawers */
+/* Mobile: full natural scroll height; Desktop (lg+): viewport-locked web-app shell */
 html,
 body,
 #root {
-  height: 100%;
+  min-height: 100%;
+}
+@media (min-width: 1024px) {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
 }
 
 .app-scroll {
