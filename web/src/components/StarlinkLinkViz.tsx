@@ -74,39 +74,12 @@ function ConnIcon({ type, x, y }: { type: ConnectedClient["connection"]; x: numb
 }
 
 // Map bytes/sec to a smooth photon animation period in milliseconds (calm 4400ms idle -> brisk 1400ms under load)
-function photonDurationMs(bytesPerSec: number): number {
+// Coarse 3-tier duration so 2s SSE jitter never restarts GPU compositor animations
+function photonDurationSec(bytesPerSec: number, isUplink = false): string {
   const mbps = (bytesPerSec * 8) / 1_000_000
-  if (mbps >= 20) return 1400
-  if (mbps >= 5) return 2000
-  if (mbps >= 0.5) return 2700
-  if (bytesPerSec > 500) return 3400
-  return 4400
-}
-
-interface ClientArcSpec {
-  x1: number
-  y1: number
-  x2: number
-  y2: number
-  midY: number
-  active: boolean
-  phaseMs: number
-  revPhaseMs: number
-}
-
-interface FxState {
-  isOnline: boolean
-  signalColor: string
-  dlDurMs: number
-  ulDurMs: number
-  trunkX1: number
-  trunkX2: number
-  trunkMidX: number
-  trunkArcY: number
-  f50Y: number
-  towerX: number
-  towerY: number
-  clientArcs: ClientArcSpec[]
+  if (mbps >= 8) return isUplink ? "1.4s" : "1.3s"
+  if (mbps >= 0.8) return isUplink ? "2.2s" : "2.1s"
+  return isUplink ? "3.6s" : "3.4s"
 }
 
 function quadPoint(
@@ -140,31 +113,6 @@ function cubicPoint(
     u2 * u * x0 + 3 * u2 * t * c1x + 3 * u * t2 * c2x + t2 * t * x1,
     u2 * u * y0 + 3 * u2 * t * c1y + 3 * u * t2 * c2y + t2 * t * y1,
   ]
-}
-
-function drawPhoton(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  r: number,
-  haloColor: string,
-  coreColor: string,
-  centerColor: string
-) {
-  ctx.beginPath()
-  ctx.arc(x, y, r * 2.1, 0, Math.PI * 2)
-  ctx.fillStyle = haloColor
-  ctx.fill()
-
-  ctx.beginPath()
-  ctx.arc(x, y, r, 0, Math.PI * 2)
-  ctx.fillStyle = coreColor
-  ctx.fill()
-
-  ctx.beginPath()
-  ctx.arc(x, y, r * 0.45, 0, Math.PI * 2)
-  ctx.fillStyle = centerColor
-  ctx.fill()
 }
 
 export const StarlinkLinkViz = memo(function StarlinkLinkViz({
@@ -265,8 +213,8 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
   }, [history])
 
   const signalColor = quality >= 70 ? "#38BDF8" : quality >= 40 ? "#F59E0B" : "#F43F5E"
-  const dlDurMs = photonDurationMs(telemetry?.link.rxBps ?? 0)
-  const ulDurMs = photonDurationMs(telemetry?.link.txBps ?? 0)
+  const dlDur = photonDurationSec(telemetry?.link.rxBps ?? 0, false)
+  const ulDur = photonDurationSec(telemetry?.link.txBps ?? 0, true)
 
   // Single graceful cellular trunk arc (F50 right bezel <-> Tower left edge)
   const trunkX1 = F50_X + F50_W / 2
@@ -274,12 +222,14 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
   const trunkMidX = (trunkX1 + trunkX2) / 2
   const trunkArcY = F50_Y - 22
   const trunkMainPath = `M ${trunkX1} ${F50_Y} Q ${trunkMidX} ${trunkArcY} ${trunkX2} ${TOWER_Y}`
+  const trunkDlPath = `M ${trunkX2} ${TOWER_Y - 3} Q ${trunkMidX} ${trunkArcY - 3} ${trunkX1} ${F50_Y - 3}`
+  const trunkUlPath = `M ${trunkX1} ${F50_Y + 3} Q ${trunkMidX} ${trunkArcY + 3} ${trunkX2} ${TOWER_Y + 3}`
 
   const [motionEnabled, setMotionEnabled] = useState<boolean>(() => {
     try {
-      return localStorage.getItem("simdeck.motion") === "1"
+      return localStorage.getItem("simdeck.motion") !== "0"
     } catch {
-      return false
+      return true
     }
   })
 
@@ -295,193 +245,24 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
     })
   }
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const fxStateRef = useRef<FxState>({
-    isOnline,
-    signalColor,
-    dlDurMs,
-    ulDurMs,
-    trunkX1,
-    trunkX2,
-    trunkMidX,
-    trunkArcY,
-    f50Y: F50_Y,
-    towerX: TOWER_X,
-    towerY: TOWER_Y,
-    clientArcs: [],
-  })
+  // Keep the 860x395 GPU compositor overlay pixel-aligned with the SVG viewBox (only recalculates on resize)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const [stageScale, setStageScale] = useState(0)
 
-  fxStateRef.current = {
-    isOnline,
-    signalColor,
-    dlDurMs,
-    ulDurMs,
-    trunkX1,
-    trunkX2,
-    trunkMidX,
-    trunkArcY,
-    f50Y: F50_Y,
-    towerX: TOWER_X,
-    towerY: TOWER_Y,
-    clientArcs: clientNodes.map((c, idx) => ({
-      x1: HUB_X,
-      y1: HUB_Y,
-      x2: c.x,
-      y2: c.y + 27,
-      midY: (HUB_Y + c.y + 27) / 2,
-      active: c.active,
-      phaseMs: idx * 700,
-      revPhaseMs: idx * 700 + 1600,
-    })),
-  }
-
-  // Optional 15 FPS interval-driven Canvas overlay (OFF by default for ~0% idle CPU).
-  // Uses setInterval instead of requestAnimationFrame to avoid 60-120Hz main-thread wakeups.
   useEffect(() => {
     if (!motionEnabled) return
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const ctx = canvas.getContext("2d")
-    if (!ctx) return
-
-    let cssW = 0
-    let cssH = 0
-    let dpr = 1
-    const FRAME_INTERVAL_MS = 67 // ~15 FPS
-
-    const syncSize = () => {
-      const rect = canvas.getBoundingClientRect()
-      cssW = Math.max(1, rect.width)
-      cssH = Math.max(1, rect.height)
-      dpr = Math.min(window.devicePixelRatio || 1, 1.25)
-      const pw = Math.round(cssW * dpr)
-      const ph = Math.round(cssH * dpr)
-      if (canvas.width !== pw || canvas.height !== ph) {
-        canvas.width = pw
-        canvas.height = ph
+    const el = stageRef.current
+    if (!el) return
+    const update = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        setStageScale(Math.min(rect.width / 860, rect.height / 395))
       }
     }
-
-    syncSize()
-    const ro = new ResizeObserver(syncSize)
-    ro.observe(canvas)
-
-    const draw = () => {
-      if (document.hidden) return
-      const now = performance.now()
-      const st = fxStateRef.current
-      ctx.setTransform(1, 0, 0, 1, 0, 0)
-      ctx.clearRect(0, 0, canvas.width, canvas.height)
-
-      // Exact xMidYMid meet mapping into 860x395 SVG viewBox coordinates
-      const scale = Math.min(cssW / 860, cssH / 395)
-      const ox = (cssW - 860 * scale) / 2
-      const oy = (cssH - 395 * scale) / 2
-      ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy)
-
-      // 1. Rotating Starlink radar sweep wedge (7s revolution)
-      const angle = ((now % 7000) / 7000) * Math.PI * 2 - Math.PI / 2
-      const wedgeSpan = Math.PI / 3
-      ctx.save()
-      ctx.beginPath()
-      ctx.moveTo(st.towerX, st.towerY)
-      ctx.arc(st.towerX, st.towerY, 82, angle, angle + wedgeSpan)
-      ctx.closePath()
-      const grad = ctx.createRadialGradient(st.towerX, st.towerY, 8, st.towerX, st.towerY, 82)
-      grad.addColorStop(0, `${st.signalColor}3A`)
-      grad.addColorStop(1, `${st.signalColor}00`)
-      ctx.fillStyle = grad
-      ctx.fill()
-      ctx.restore()
-
-      // 2. Serving tower pulse ring (2.6s cycle)
-      if (st.isOnline) {
-        const p = (now % 2600) / 2600
-        const eased = 1 - Math.pow(1 - p, 2)
-        const ringR = 16 + eased * 18
-        ctx.beginPath()
-        ctx.arc(st.towerX, st.towerY, ringR, 0, Math.PI * 2)
-        ctx.strokeStyle = st.signalColor
-        ctx.globalAlpha = (1 - eased) * 0.6
-        ctx.lineWidth = 1.4
-        ctx.stroke()
-        ctx.globalAlpha = 1
-      }
-
-      // 3. Client <-> F50 glowing photons (left flank = DL, right flank = UL)
-      for (const arc of st.clientArcs) {
-        if (!arc.active) continue
-        const tDl = ((now + arc.phaseMs) % 3200) / 3200
-        const [dx, dy] = cubicPoint(
-          tDl,
-          arc.x1 - 2.5,
-          arc.y1,
-          arc.x1 - 2.5,
-          arc.midY,
-          arc.x2 - 2.5,
-          arc.midY,
-          arc.x2 - 2.5,
-          arc.y2
-        )
-        drawPhoton(ctx, dx, dy, 2.8, "rgba(56,189,248,0.22)", "rgba(56,189,248,0.92)", "#E0F2FE")
-
-        const tUl = ((now + arc.revPhaseMs) % 3600) / 3600
-        const [ux, uy] = cubicPoint(
-          tUl,
-          arc.x2 + 2.5,
-          arc.y2,
-          arc.x2 + 2.5,
-          arc.midY,
-          arc.x1 + 2.5,
-          arc.midY,
-          arc.x1 + 2.5,
-          arc.y1
-        )
-        drawPhoton(ctx, ux, uy, 2.6, "rgba(16,185,129,0.22)", "rgba(16,185,129,0.9)", "#D1FAE5")
-      }
-
-      // 4. F50 <-> Base Station trunk photons (2 staggered DL + 2 staggered UL)
-      if (st.isOnline) {
-        for (let i = 0; i < 2; i++) {
-          const tDl = ((now + (i * st.dlDurMs) / 2) % st.dlDurMs) / st.dlDurMs
-          const [dx, dy] = quadPoint(
-            tDl,
-            st.trunkX2,
-            st.towerY - 3,
-            st.trunkMidX,
-            st.trunkArcY - 3,
-            st.trunkX1,
-            st.f50Y - 3
-          )
-          drawPhoton(ctx, dx, dy, 3.2, "rgba(56,189,248,0.24)", "rgba(56,189,248,0.95)", "#F0F9FF")
-
-          const tUl = ((now + 400 + (i * st.ulDurMs) / 2) % st.ulDurMs) / st.ulDurMs
-          const [ux, uy] = quadPoint(
-            tUl,
-            st.trunkX1,
-            st.f50Y + 3,
-            st.trunkMidX,
-            st.trunkArcY + 3,
-            st.trunkX2,
-            st.towerY + 3
-          )
-          drawPhoton(ctx, ux, uy, 2.9, "rgba(16,185,129,0.22)", "rgba(16,185,129,0.92)", "#ECFDF5")
-        }
-      }
-    }
-
-    draw()
-    const timer = window.setInterval(draw, FRAME_INTERVAL_MS)
-    const onVisibility = () => {
-      if (!document.hidden) draw()
-    }
-    document.addEventListener("visibilitychange", onVisibility)
-
-    return () => {
-      window.clearInterval(timer)
-      ro.disconnect()
-      document.removeEventListener("visibilitychange", onVisibility)
-    }
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
   }, [motionEnabled])
 
   return (
@@ -561,6 +342,7 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
 
       {/* Main Starlink-Style Smooth Bezier Topology Canvas */}
       <div className="relative flex flex-1 min-h-[220px] lg:min-h-0 w-full items-center justify-center overflow-hidden px-2">
+        <div ref={stageRef} className="relative h-full w-full">
         <svg
           viewBox="0 0 860 395"
           preserveAspectRatio="xMidYMid meet"
@@ -1167,13 +949,139 @@ export const StarlinkLinkViz = memo(function StarlinkLinkViz({
             </text>
           </g>
         </svg>
-        {motionEnabled && (
-          <canvas
-            ref={canvasRef}
+        {motionEnabled && stageScale > 0 && (
+          <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full"
-          />
+            className="pointer-events-none absolute left-1/2 top-1/2 overflow-visible"
+            style={{
+              width: 860,
+              height: 395,
+              transform: `translate(-50%, -50%) scale(${stageScale})`,
+              transformOrigin: "center center",
+            }}
+          >
+            {/* GPU-composited rotating Starlink radar sweep wedge */}
+            <div
+              className="simdeck-radar-spin absolute rounded-full"
+              style={{
+                left: TOWER_X - 82,
+                top: TOWER_Y - 82,
+                width: 164,
+                height: 164,
+                background: `conic-gradient(from 0deg, ${signalColor}3A 0deg, ${signalColor}0A 52deg, transparent 62deg, transparent 360deg)`,
+              }}
+            />
+
+            {/* GPU-composited serving tower pulse ring */}
+            {isOnline && (
+              <div
+                className="simdeck-tower-pulse absolute rounded-full"
+                style={{
+                  left: TOWER_X - 18,
+                  top: TOWER_Y - 18,
+                  width: 36,
+                  height: 36,
+                  border: `1.4px solid ${signalColor}`,
+                }}
+              />
+            )}
+
+            {/* GPU-composited Client <-> F50 DL/UL flowing photons */}
+            {clientNodes.map((c, idx) => {
+              if (!c.active) return null
+              const x1 = HUB_X
+              const y1 = HUB_Y
+              const x2 = c.x
+              const y2 = c.y + 27
+              const midY = (y1 + y2) / 2
+              const dlPath = `M ${x1 - 2.5} ${y1} C ${x1 - 2.5} ${midY}, ${x2 - 2.5} ${midY}, ${x2 - 2.5} ${y2}`
+              const ulPath = `M ${x2 + 2.5} ${y2} C ${x2 + 2.5} ${midY}, ${x1 + 2.5} ${midY}, ${x1 + 2.5} ${y1}`
+              return (
+                <div key={`fx-${c.mac}`}>
+                  <span
+                    className="simdeck-photon"
+                    style={{
+                      width: 6,
+                      height: 6,
+                      background: "#E0F2FE",
+                      boxShadow: "0 0 6px 1.5px rgba(56,189,248,0.9)",
+                      offsetPath: `path("${dlPath}")`,
+                      animationDuration: "3.2s",
+                      animationDelay: `-${(idx * 0.7).toFixed(2)}s`,
+                    }}
+                  />
+                  <span
+                    className="simdeck-photon"
+                    style={{
+                      width: 5.5,
+                      height: 5.5,
+                      background: "#D1FAE5",
+                      boxShadow: "0 0 6px 1.5px rgba(16,185,129,0.9)",
+                      offsetPath: `path("${ulPath}")`,
+                      animationDuration: "3.6s",
+                      animationDelay: `-${(idx * 0.7 + 1.6).toFixed(2)}s`,
+                    }}
+                  />
+                </div>
+              )
+            })}
+
+            {/* GPU-composited F50 <-> Base Station trunk DL/UL flowing photons */}
+            {isOnline && (
+              <>
+                <span
+                  className="simdeck-photon"
+                  style={{
+                    width: 6.5,
+                    height: 6.5,
+                    background: "#F0F9FF",
+                    boxShadow: "0 0 7px 1.5px rgba(56,189,248,0.95)",
+                    offsetPath: `path("${trunkDlPath}")`,
+                    animationDuration: dlDur,
+                    animationDelay: "0s",
+                  }}
+                />
+                <span
+                  className="simdeck-photon"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    background: "#E0F2FE",
+                    boxShadow: "0 0 6px 1px rgba(56,189,248,0.8)",
+                    offsetPath: `path("${trunkDlPath}")`,
+                    animationDuration: dlDur,
+                    animationDelay: `-${(parseFloat(dlDur) / 2).toFixed(2)}s`,
+                  }}
+                />
+                <span
+                  className="simdeck-photon"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    background: "#ECFDF5",
+                    boxShadow: "0 0 7px 1.5px rgba(16,185,129,0.9)",
+                    offsetPath: `path("${trunkUlPath}")`,
+                    animationDuration: ulDur,
+                    animationDelay: "-0.4s",
+                  }}
+                />
+                <span
+                  className="simdeck-photon"
+                  style={{
+                    width: 5.5,
+                    height: 5.5,
+                    background: "#D1FAE5",
+                    boxShadow: "0 0 6px 1px rgba(16,185,129,0.75)",
+                    offsetPath: `path("${trunkUlPath}")`,
+                    animationDuration: ulDur,
+                    animationDelay: `-${(parseFloat(ulDur) / 2 + 0.4).toFixed(2)}s`,
+                  }}
+                />
+              </>
+            )}
+          </div>
         )}
+        </div>
       </div>
 
       {/* Bottom Live Throughput & Signal Telemetry Footer */}

@@ -91,3 +91,56 @@ body,
 .app-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
 }
+
+/* 100% GPU compositor-thread animations (zero JS rAF, zero SVG SMIL/blur, zero canvas repaints) */
+@keyframes simdeck-flow {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 100%;
+  }
+}
+
+@keyframes simdeck-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes simdeck-pulse {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.simdeck-photon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 9999px;
+  offset-rotate: 0deg;
+  offset-anchor: center;
+  animation-name: simdeck-flow;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: offset-distance;
+}
+
+.simdeck-radar-spin {
+  animation: simdeck-spin 7s linear infinite;
+  will-change: transform;
+}
+
+.simdeck-tower-pulse {
+  animation: simdeck-pulse 2.6s ease-out infinite;
+  will-change: transform, opacity;
+}
