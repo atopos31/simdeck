@@ -92,12 +92,17 @@ export default function App() {
     loadEsimData()
   }, [loadEsimData])
 
-  // Subscribe to live Server-Sent Events telemetry stream
+  // Subscribe to live Server-Sent Events telemetry stream (skip React updates while tab is hidden)
   useEffect(() => {
+    let latestHidden: TelemetrySnapshot | null = null
     const es = new EventSource("/api/telemetry/stream")
     es.addEventListener("telemetry", (ev) => {
       try {
         const snap = JSON.parse((ev as MessageEvent).data) as TelemetrySnapshot
+        if (document.hidden) {
+          latestHidden = snap
+          return
+        }
         setTelemetry(snap)
         setHistory((prev) => [
           ...prev.slice(-31),
@@ -107,7 +112,22 @@ export default function App() {
         // ignore malformed frame
       }
     })
-    return () => es.close()
+    const onVisibility = () => {
+      if (!document.hidden && latestHidden) {
+        const snap = latestHidden
+        latestHidden = null
+        setTelemetry(snap)
+        setHistory((prev) => [
+          ...prev.slice(-31),
+          { rx: snap.link.rxBps, tx: snap.link.txBps },
+        ])
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility)
+      es.close()
+    }
   }, [])
 
   const activeProfile = profiles.find((p) => p.profileState === "enabled")
@@ -119,7 +139,7 @@ export default function App() {
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden">
       {/* Top Starlink-Style App Bar */}
-      <header className="shrink-0 z-30 border-b border-white/10 bg-[#05070B]/90 backdrop-blur-xl">
+      <header className="shrink-0 z-30 border-b border-white/10 bg-[#05070B]/95">
         <div className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5">
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex size-8 items-center justify-center rounded-lg border border-white/15 bg-white text-zinc-950 shrink-0">
@@ -304,7 +324,7 @@ export default function App() {
         </section>
 
         {/* RIGHT PANE: Compact Docked Control & Management Inspector (internally scrollable) */}
-        <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-[#080C14]/85 shadow-xl backdrop-blur-md">
+        <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-[#080C14]/95 shadow-xl">
           <Tabs defaultValue="esim" className="flex flex-1 min-h-0 flex-col gap-0">
             <div className="shrink-0 border-b border-white/10 bg-black/30 px-2.5 py-2">
               <TabsList className="grid w-full grid-cols-4 h-9">

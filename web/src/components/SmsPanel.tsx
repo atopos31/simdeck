@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useState } from "react"
 import {
   Check,
   Copy,
@@ -74,7 +74,7 @@ function shortTime(scts: string, received: number): string {
   return scts || "--"
 }
 
-export function SmsPanel({ profiles, hideSensitive, smsUnreadHint, t, onToast }: Props) {
+export const SmsPanel = memo(function SmsPanel({ profiles, hideSensitive, smsUnreadHint, t, onToast }: Props) {
   const [data, setData] = useState<SMSListResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
@@ -697,4 +697,4 @@ export function SmsPanel({ profiles, hideSensitive, smsUnreadHint, t, onToast }:
       </Dialog>
     </div>
   )
-}
+})

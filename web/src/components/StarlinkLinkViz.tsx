@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { memo, useEffect, useMemo, useRef } from "react"
 import { ArrowDown, ArrowUp, Laptop, Radio, Router, Signal } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
@@ -73,17 +73,107 @@ function ConnIcon({ type, x, y }: { type: ConnectedClient["connection"]; x: numb
   )
 }
 
-// Map bytes/sec to a smooth photon animation duration (calm 4.2s idle -> brisk 1.4s under load)
-function photonDuration(bytesPerSec: number): string {
+// Map bytes/sec to a smooth photon animation period in milliseconds (calm 4400ms idle -> brisk 1400ms under load)
+function photonDurationMs(bytesPerSec: number): number {
   const mbps = (bytesPerSec * 8) / 1_000_000
-  if (mbps >= 20) return "1.4s"
-  if (mbps >= 5) return "2.0s"
-  if (mbps >= 0.5) return "2.7s"
-  if (bytesPerSec > 500) return "3.4s"
-  return "4.4s"
+  if (mbps >= 20) return 1400
+  if (mbps >= 5) return 2000
+  if (mbps >= 0.5) return 2700
+  if (bytesPerSec > 500) return 3400
+  return 4400
 }
 
-export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSensitive, t }: Props) {
+interface ClientArcSpec {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  midY: number
+  active: boolean
+  phaseMs: number
+  revPhaseMs: number
+}
+
+interface FxState {
+  isOnline: boolean
+  signalColor: string
+  dlDurMs: number
+  ulDurMs: number
+  trunkX1: number
+  trunkX2: number
+  trunkMidX: number
+  trunkArcY: number
+  f50Y: number
+  towerX: number
+  towerY: number
+  clientArcs: ClientArcSpec[]
+}
+
+function quadPoint(
+  t: number,
+  x0: number,
+  y0: number,
+  cx: number,
+  cy: number,
+  x1: number,
+  y1: number
+): [number, number] {
+  const u = 1 - t
+  return [u * u * x0 + 2 * u * t * cx + t * t * x1, u * u * y0 + 2 * u * t * cy + t * t * y1]
+}
+
+function cubicPoint(
+  t: number,
+  x0: number,
+  y0: number,
+  c1x: number,
+  c1y: number,
+  c2x: number,
+  c2y: number,
+  x1: number,
+  y1: number
+): [number, number] {
+  const u = 1 - t
+  const u2 = u * u
+  const t2 = t * t
+  return [
+    u2 * u * x0 + 3 * u2 * t * c1x + 3 * u * t2 * c2x + t2 * t * x1,
+    u2 * u * y0 + 3 * u2 * t * c1y + 3 * u * t2 * c2y + t2 * t * y1,
+  ]
+}
+
+function drawPhoton(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  haloColor: string,
+  coreColor: string,
+  centerColor: string
+) {
+  ctx.beginPath()
+  ctx.arc(x, y, r * 2.1, 0, Math.PI * 2)
+  ctx.fillStyle = haloColor
+  ctx.fill()
+
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fillStyle = coreColor
+  ctx.fill()
+
+  ctx.beginPath()
+  ctx.arc(x, y, r * 0.45, 0, Math.PI * 2)
+  ctx.fillStyle = centerColor
+  ctx.fill()
+}
+
+export const StarlinkLinkViz = memo(function StarlinkLinkViz({
+  telemetry,
+  history,
+  activeProfileName,
+  hideSensitive,
+  t,
+}: Props) {
   const primaryCell = telemetry?.nr ?? telemetry?.lte
   const isOnline = Boolean(telemetry?.registered && primaryCell)
   const quality = telemetry?.quality ?? 0
@@ -175,8 +265,8 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
   }, [history])
 
   const signalColor = quality >= 70 ? "#38BDF8" : quality >= 40 ? "#F59E0B" : "#F43F5E"
-  const dlDur = photonDuration(telemetry?.link.rxBps ?? 0)
-  const ulDur = photonDuration(telemetry?.link.txBps ?? 0)
+  const dlDurMs = photonDurationMs(telemetry?.link.rxBps ?? 0)
+  const ulDurMs = photonDurationMs(telemetry?.link.txBps ?? 0)
 
   // Single graceful cellular trunk arc (F50 right bezel <-> Tower left edge)
   const trunkX1 = F50_X + F50_W / 2
@@ -184,9 +274,199 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
   const trunkMidX = (trunkX1 + trunkX2) / 2
   const trunkArcY = F50_Y - 22
   const trunkMainPath = `M ${trunkX1} ${F50_Y} Q ${trunkMidX} ${trunkArcY} ${trunkX2} ${TOWER_Y}`
-  // Slightly flanked (+/- 3px) invisible motion paths for left/right DL & UL photons
-  const trunkDlPath = `M ${trunkX2} ${TOWER_Y - 3} Q ${trunkMidX} ${trunkArcY - 3} ${trunkX1} ${F50_Y - 3}`
-  const trunkUlPath = `M ${trunkX1} ${F50_Y + 3} Q ${trunkMidX} ${trunkArcY + 3} ${trunkX2} ${TOWER_Y + 3}`
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const fxStateRef = useRef<FxState>({
+    isOnline,
+    signalColor,
+    dlDurMs,
+    ulDurMs,
+    trunkX1,
+    trunkX2,
+    trunkMidX,
+    trunkArcY,
+    f50Y: F50_Y,
+    towerX: TOWER_X,
+    towerY: TOWER_Y,
+    clientArcs: [],
+  })
+
+  fxStateRef.current = {
+    isOnline,
+    signalColor,
+    dlDurMs,
+    ulDurMs,
+    trunkX1,
+    trunkX2,
+    trunkMidX,
+    trunkArcY,
+    f50Y: F50_Y,
+    towerX: TOWER_X,
+    towerY: TOWER_Y,
+    clientArcs: clientNodes.map((c, idx) => ({
+      x1: HUB_X,
+      y1: HUB_Y,
+      x2: c.x,
+      y2: c.y + 27,
+      midY: (HUB_Y + c.y + 27) / 2,
+      active: c.active,
+      phaseMs: idx * 700,
+      revPhaseMs: idx * 700 + 1600,
+    })),
+  }
+
+  // Lightweight 24 FPS Canvas overlay for photons, radar sweep, and pulse ring.
+  // Eliminates main-thread SVG SMIL + feGaussianBlur CPU burn and pauses when tab is hidden.
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext("2d")
+    if (!ctx) return
+
+    let rafId = 0
+    let lastDraw = 0
+    let cssW = 0
+    let cssH = 0
+    let dpr = 1
+    const FRAME_INTERVAL_MS = 1000 / 24
+
+    const syncSize = () => {
+      const rect = canvas.getBoundingClientRect()
+      cssW = Math.max(1, rect.width)
+      cssH = Math.max(1, rect.height)
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+      const pw = Math.round(cssW * dpr)
+      const ph = Math.round(cssH * dpr)
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw
+        canvas.height = ph
+      }
+    }
+
+    syncSize()
+    const ro = new ResizeObserver(syncSize)
+    ro.observe(canvas)
+
+    const draw = (now: number) => {
+      rafId = requestAnimationFrame(draw)
+      if (document.hidden || now - lastDraw < FRAME_INTERVAL_MS) return
+      lastDraw = now
+
+      const st = fxStateRef.current
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+      // Exact xMidYMid meet mapping into 860x395 SVG viewBox coordinates
+      const scale = Math.min(cssW / 860, cssH / 395)
+      const ox = (cssW - 860 * scale) / 2
+      const oy = (cssH - 395 * scale) / 2
+      ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy)
+
+      // 1. Rotating Starlink radar sweep wedge (7s revolution)
+      const angle = ((now % 7000) / 7000) * Math.PI * 2 - Math.PI / 2
+      const wedgeSpan = Math.PI / 3
+      ctx.save()
+      ctx.beginPath()
+      ctx.moveTo(st.towerX, st.towerY)
+      ctx.arc(st.towerX, st.towerY, 82, angle, angle + wedgeSpan)
+      ctx.closePath()
+      const grad = ctx.createRadialGradient(st.towerX, st.towerY, 8, st.towerX, st.towerY, 82)
+      grad.addColorStop(0, `${st.signalColor}3A`)
+      grad.addColorStop(1, `${st.signalColor}00`)
+      ctx.fillStyle = grad
+      ctx.fill()
+      ctx.restore()
+
+      // 2. Serving tower pulse ring (2.6s cycle)
+      if (st.isOnline) {
+        const p = (now % 2600) / 2600
+        const eased = 1 - Math.pow(1 - p, 2)
+        const ringR = 16 + eased * 18
+        ctx.beginPath()
+        ctx.arc(st.towerX, st.towerY, ringR, 0, Math.PI * 2)
+        ctx.strokeStyle = st.signalColor
+        ctx.globalAlpha = (1 - eased) * 0.6
+        ctx.lineWidth = 1.4
+        ctx.stroke()
+        ctx.globalAlpha = 1
+      }
+
+      // 3. Client <-> F50 glowing photons (left flank = DL, right flank = UL)
+      for (const arc of st.clientArcs) {
+        if (!arc.active) continue
+        const tDl = ((now + arc.phaseMs) % 3200) / 3200
+        const [dx, dy] = cubicPoint(
+          tDl,
+          arc.x1 - 2.5,
+          arc.y1,
+          arc.x1 - 2.5,
+          arc.midY,
+          arc.x2 - 2.5,
+          arc.midY,
+          arc.x2 - 2.5,
+          arc.y2
+        )
+        drawPhoton(ctx, dx, dy, 2.8, "rgba(56,189,248,0.22)", "rgba(56,189,248,0.92)", "#E0F2FE")
+
+        const tUl = ((now + arc.revPhaseMs) % 3600) / 3600
+        const [ux, uy] = cubicPoint(
+          tUl,
+          arc.x2 + 2.5,
+          arc.y2,
+          arc.x2 + 2.5,
+          arc.midY,
+          arc.x1 + 2.5,
+          arc.midY,
+          arc.x1 + 2.5,
+          arc.y1
+        )
+        drawPhoton(ctx, ux, uy, 2.6, "rgba(16,185,129,0.22)", "rgba(16,185,129,0.9)", "#D1FAE5")
+      }
+
+      // 4. F50 <-> Base Station trunk photons (2 staggered DL + 2 staggered UL)
+      if (st.isOnline) {
+        for (let i = 0; i < 2; i++) {
+          const tDl = ((now + (i * st.dlDurMs) / 2) % st.dlDurMs) / st.dlDurMs
+          const [dx, dy] = quadPoint(
+            tDl,
+            st.trunkX2,
+            st.towerY - 3,
+            st.trunkMidX,
+            st.trunkArcY - 3,
+            st.trunkX1,
+            st.f50Y - 3
+          )
+          drawPhoton(ctx, dx, dy, 3.2, "rgba(56,189,248,0.24)", "rgba(56,189,248,0.95)", "#F0F9FF")
+
+          const tUl = ((now + 400 + (i * st.ulDurMs) / 2) % st.ulDurMs) / st.ulDurMs
+          const [ux, uy] = quadPoint(
+            tUl,
+            st.trunkX1,
+            st.f50Y + 3,
+            st.trunkMidX,
+            st.trunkArcY + 3,
+            st.trunkX2,
+            st.towerY + 3
+          )
+          drawPhoton(ctx, ux, uy, 2.9, "rgba(16,185,129,0.22)", "rgba(16,185,129,0.92)", "#ECFDF5")
+        }
+      }
+    }
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        lastDraw = 0
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+    rafId = requestAnimationFrame(draw)
+
+    return () => {
+      cancelAnimationFrame(rafId)
+      ro.disconnect()
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
+  }, [])
 
   return (
     <Card className="relative flex flex-1 min-h-0 flex-col justify-between overflow-hidden border-white/12 bg-gradient-to-b from-[#0A0F1A] via-[#070B12] to-[#05070B] p-0 gap-0">
@@ -194,12 +474,11 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
         <div className="flex items-center gap-2.5">
           <span className="relative flex size-2.5">
-            {isOnline && (
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-            )}
             <span
               className={`relative inline-flex size-2.5 rounded-full ${
-                isOnline ? "bg-emerald-400" : "bg-amber-400"
+                isOnline
+                  ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
+                  : "bg-amber-400"
               }`}
             />
           </span>
@@ -252,7 +531,7 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
       </div>
 
       {/* Main Starlink-Style Smooth Bezier Topology Canvas */}
-      <div className="relative flex flex-1 min-h-0 w-full items-center justify-center overflow-hidden px-2">
+      <div className="relative flex flex-1 min-h-[220px] lg:min-h-0 w-full items-center justify-center overflow-hidden px-2">
         <svg
           viewBox="0 0 860 395"
           preserveAspectRatio="xMidYMid meet"
@@ -275,10 +554,6 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
               <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.14" />
               <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
             </radialGradient>
-            <linearGradient id="radarCone" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor={signalColor} stopOpacity="0.26" />
-              <stop offset="100%" stopColor={signalColor} stopOpacity="0" />
-            </linearGradient>
             <linearGradient id="trunkRailGrad" x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stopColor="rgba(226,232,240,0.42)" />
               <stop offset="50%" stopColor="rgba(56,189,248,0.55)" />
@@ -289,13 +564,6 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
               <stop offset="50%" stopColor="rgba(56,189,248,0.34)" />
               <stop offset="100%" stopColor="rgba(226,232,240,0.45)" />
             </linearGradient>
-            <filter id="photonGlow" x="-120%" y="-120%" width="340%" height="340%">
-              <feGaussianBlur stdDeviation="2.6" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
           </defs>
 
           {/* Subtle horizon arc */}
@@ -307,24 +575,17 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
           />
 
           {/* ================================================================ */}
-          {/* 1. CLIENT <-> F50 SMOOTH CUBIC BEZIER RAILS + SPARSE PHOTONS     */}
+          {/* 1. CLIENT <-> F50 SMOOTH CUBIC BEZIER RAILS                      */}
           {/* ================================================================ */}
-          {clientNodes.map((c, idx) => {
+          {clientNodes.map((c) => {
             const x1 = HUB_X
             const y1 = HUB_Y
             const x2 = c.x
             const y2 = c.y + 27
             const midY = (y1 + y2) / 2
-            // Smooth S-curve with vertical tangents at both client port & F50 hub
             const railPath = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`
-            // Subtle +/- 2.5px horizontal flank for DL (left) and UL (right) photons
-            const dlMotionPath = `M ${x1 - 2.5} ${y1} C ${x1 - 2.5} ${midY}, ${x2 - 2.5} ${midY}, ${x2 - 2.5} ${y2}`
-            const ulMotionPath = `M ${x2 + 2.5} ${y2} C ${x2 + 2.5} ${midY}, ${x1 + 2.5} ${midY}, ${x1 + 2.5} ${y1}`
-            const phase = `${(idx * 0.7).toFixed(1)}s`
-            const revPhase = `${(idx * 0.7 + 1.6).toFixed(1)}s`
             return (
               <g key={`curve-${c.mac}`}>
-                {/* Soft subtle aura */}
                 <path
                   d={railPath}
                   fill="none"
@@ -332,7 +593,6 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
                   strokeWidth="4.5"
                   strokeLinecap="round"
                 />
-                {/* Single crisp rail */}
                 <path
                   d={railPath}
                   fill="none"
@@ -340,30 +600,7 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
                   strokeWidth="1.25"
                   strokeLinecap="round"
                 />
-                {/* Client bottom connector anchor dot */}
                 <circle cx={x2} cy={y2} r="2.3" fill="#0B111E" stroke="rgba(148,163,184,0.65)" strokeWidth="1" />
-
-                {/* Sparse glowing photons along left (DL) and right (UL) flanks */}
-                {c.active && (
-                  <>
-                    <g filter="url(#photonGlow)">
-                      <circle r="3" fill="#38BDF8" fillOpacity="0.9">
-                        <animateMotion dur="3.2s" begin={phase} repeatCount="indefinite" path={dlMotionPath} />
-                      </circle>
-                      <circle r="1.3" fill="#E0F2FE">
-                        <animateMotion dur="3.2s" begin={phase} repeatCount="indefinite" path={dlMotionPath} />
-                      </circle>
-                    </g>
-                    <g filter="url(#photonGlow)">
-                      <circle r="2.8" fill="#10B981" fillOpacity="0.88">
-                        <animateMotion dur="3.6s" begin={revPhase} repeatCount="indefinite" path={ulMotionPath} />
-                      </circle>
-                      <circle r="1.2" fill="#D1FAE5">
-                        <animateMotion dur="3.6s" begin={revPhase} repeatCount="indefinite" path={ulMotionPath} />
-                      </circle>
-                    </g>
-                  </>
-                )}
               </g>
             )
           })}
@@ -374,10 +611,9 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
           )}
 
           {/* ================================================================ */}
-          {/* 2. F50 <-> BASE STATION SINGLE GRACEFUL ARC + GLOWING PHOTONS    */}
+          {/* 2. F50 <-> BASE STATION SINGLE GRACEFUL ARC                      */}
           {/* ================================================================ */}
           <g>
-            {/* Soft outer glow */}
             <path
               d={trunkMainPath}
               fill="none"
@@ -385,7 +621,6 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
               strokeWidth="6"
               strokeLinecap="round"
             />
-            {/* Single sleek optical rail */}
             <path
               d={trunkMainPath}
               fill="none"
@@ -393,37 +628,7 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
               strokeWidth="1.4"
               strokeLinecap="round"
             />
-
-            {/* Endpoint anchor ports */}
             <circle cx={trunkX1} cy={F50_Y} r="2.6" fill="#0B101B" stroke="#94A3B8" strokeWidth="1.2" />
-
-            {/* Sparse bi-directional glowing photons flanking top/bottom of single arc */}
-            {isOnline && (
-              <>
-                {/* 2 staggered Downlink photons (Tower -> F50, Sky Blue) */}
-                {["0s", `${(parseFloat(dlDur) / 2).toFixed(2)}s`].map((delay, i) => (
-                  <g key={`dl-p-${i}`} filter="url(#photonGlow)">
-                    <circle r="3.4" fill="#38BDF8" fillOpacity="0.92">
-                      <animateMotion dur={dlDur} begin={delay} repeatCount="indefinite" path={trunkDlPath} />
-                    </circle>
-                    <circle r="1.5" fill="#F0F9FF">
-                      <animateMotion dur={dlDur} begin={delay} repeatCount="indefinite" path={trunkDlPath} />
-                    </circle>
-                  </g>
-                ))}
-                {/* 2 staggered Uplink photons (F50 -> Tower, Emerald) */}
-                {["0.4s", `${(parseFloat(ulDur) / 2 + 0.4).toFixed(2)}s`].map((delay, i) => (
-                  <g key={`ul-p-${i}`} filter="url(#photonGlow)">
-                    <circle r="3.1" fill="#10B981" fillOpacity="0.9">
-                      <animateMotion dur={ulDur} begin={delay} repeatCount="indefinite" path={trunkUlPath} />
-                    </circle>
-                    <circle r="1.4" fill="#ECFDF5">
-                      <animateMotion dur={ulDur} begin={delay} repeatCount="indefinite" path={trunkUlPath} />
-                    </circle>
-                  </g>
-                ))}
-              </>
-            )}
 
             {/* Subtle speed readouts above/below the arc apex */}
             <text
@@ -671,21 +876,22 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
                 </text>
               </g>
             )}
-            {/* Status LEDs: Cellular + Wi-Fi */}
+            {/* Status LEDs: Cellular + Wi-Fi (zero-blur concentric halos) */}
             <circle
               cx={F50_X + 60}
               cy={F50_Y - 56}
-              r="3"
+              r="5.5"
               fill={isOnline ? "#10B981" : "#F59E0B"}
-              filter="url(#photonGlow)"
+              fillOpacity="0.22"
             />
             <circle
-              cx={F50_X + 73}
+              cx={F50_X + 60}
               cy={F50_Y - 56}
-              r="3"
-              fill="#38BDF8"
-              filter="url(#photonGlow)"
+              r="2.8"
+              fill={isOnline ? "#10B981" : "#F59E0B"}
             />
+            <circle cx={F50_X + 73} cy={F50_Y - 56} r="5.5" fill="#38BDF8" fillOpacity="0.22" />
+            <circle cx={F50_X + 73} cy={F50_Y - 56} r="2.8" fill="#38BDF8" />
 
             {/* Hairline divider */}
             <line
@@ -830,14 +1036,6 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
               />
             ))}
 
-            {/* Rotating Starlink radar sweep wedge */}
-            <g className="animate-radar" style={{ transformOrigin: `${TOWER_X}px ${TOWER_Y}px` }}>
-              <path
-                d={`M ${TOWER_X} ${TOWER_Y} L ${TOWER_X} ${TOWER_Y - 82} A 82 82 0 0 1 ${TOWER_X + 71} ${TOWER_Y - 41} Z`}
-                fill="url(#radarCone)"
-              />
-            </g>
-
             {/* Neighbor cells plotted around serving tower */}
             {neighborNodes.map((n, i) => (
               <g key={`${n.rat}-${n.pci}-${i}`}>
@@ -868,19 +1066,6 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
                 </text>
               </g>
             ))}
-
-            {/* Serving Tower pulse ring */}
-            {isOnline && (
-              <circle
-                cx={TOWER_X}
-                cy={TOWER_Y}
-                r="18"
-                fill="none"
-                stroke={signalColor}
-                strokeWidth="1.5"
-                className="animate-pulse-ring"
-              />
-            )}
 
             {/* Serving Tower core emblem */}
             <circle
@@ -916,6 +1101,11 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
             </text>
           </g>
         </svg>
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        />
       </div>
 
       {/* Bottom Live Throughput & Signal Telemetry Footer */}
@@ -975,4 +1165,4 @@ export function StarlinkLinkViz({ telemetry, history, activeProfileName, hideSen
       </div>
     </Card>
   )
-}
+})

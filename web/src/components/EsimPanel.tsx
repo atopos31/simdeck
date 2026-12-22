@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useState } from "react"
 import {
   Check,
   Copy,
@@ -43,7 +43,7 @@ interface Props {
   onToast: (msg: string, isError?: boolean) => void
 }
 
-export function EsimPanel({
+export const EsimPanel = memo(function EsimPanel({
   se,
   onSelectSE,
   chip,
@@ -698,4 +698,4 @@ export function EsimPanel({
       </Dialog>
     </div>
   )
-}
+})

@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useState } from "react"
 import { Bell, Eye, EyeOff, Send, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -16,7 +16,7 @@ interface Props {
   onToast: (msg: string, isError?: boolean) => void
 }
 
-export function NotificationsPanel({
+export const NotificationsPanel = memo(function NotificationsPanel({
   se,
   notifications,
   hideSensitive,
@@ -180,4 +180,4 @@ export function NotificationsPanel({
       </CardContent>
     </Card>
   )
-}
+})
