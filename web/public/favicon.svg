@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131D30" />
+      <stop offset="55%" stop-color="#0A101C" />
+      <stop offset="100%" stop-color="#05070B" />
+    </linearGradient>
+    <linearGradient id="accent" x1="16" y1="14" x2="48" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#34D399" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded dark aerospace badge -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)" stroke="rgba(56,189,248,0.35)" stroke-width="2" />
+
+  <!-- Subtle orbital ring -->
+  <circle cx="32" cy="32" r="24" stroke="rgba(56,189,248,0.12)" stroke-width="1.2" stroke-dasharray="3 4" />
+
+  <!-- eSIM silhouette with chamfered top-right corner -->
+  <path
+    d="M17 19C17 16.7909 18.7909 15 21 15H36.3431C37.404 15 38.4214 15.4214 39.1716 16.1716L45.8284 22.8284C46.5786 23.5786 47 24.596 47 25.6569V45C47 47.2091 45.2091 49 43 49H21C18.7909 49 17 47.2091 17 45V19Z"
+    fill="#0D1626"
+    stroke="#F8FAFC"
+    stroke-width="2.6"
+    stroke-linejoin="round"
+  />
+
+  <!-- Gold/cyan-lit eUICC contact pad grid -->
+  <rect x="23" y="26" width="18" height="15" rx="3" fill="rgba(56,189,248,0.14)" stroke="url(#accent)" stroke-width="2" />
+  <path d="M29 26V41M35 26V41M23 33.5H41" stroke="url(#accent)" stroke-width="1.6" stroke-linecap="round" />
+  <rect x="29.8" y="30.8" width="4.4" height="5.4" rx="1" fill="#F8FAFC" />
+
+  <!-- Top-right cellular/Starlink signal arcs -->
+  <path d="M41.5 14.5C45.2 15.6 48.4 18.8 49.5 22.5" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round" />
+  <path d="M43.5 10.2C48.8 11.8 52.2 15.2 53.8 20.5" stroke="#34D399" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.9" />
+</svg>
