@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -319,45 +320,76 @@ func readBridgeMacs(ctx context.Context, bridge string, portIfaces map[int]strin
 	return nil
 }
 
+var wifiAPCache struct {
+	mu      sync.Mutex
+	checked time.Time
+	iface   string
+	ssid    string
+	channel int
+}
+
+// discoverWirelessIfaces lists wireless netdevs from sysfs without invoking `iw dev`,
+// because OpenWrt's `iw dev` calls if_nametoindex("dev") which triggers kernel
+// `modprobe -q -- netdev-dev` storms on Linux 5.4.
+func discoverWirelessIfaces() []string {
+	matches, err := filepath.Glob("/sys/class/net/*/wireless")
+	if err != nil || len(matches) == 0 {
+		return nil
+	}
+	ifaces := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if name := filepath.Base(filepath.Dir(m)); name != "" {
+			ifaces = append(ifaces, name)
+		}
+	}
+	slices.Sort(ifaces)
+	return ifaces
+}
+
 func readWiFiAPInfo(ctx context.Context) (iface, ssid string, channel int) {
-	cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(cmdCtx, "iw", "dev").Output()
-	if err != nil {
-		return "", "", 0
+	wifiAPCache.mu.Lock()
+	if !wifiAPCache.checked.IsZero() && time.Since(wifiAPCache.checked) < 30*time.Second {
+		iface, ssid, channel = wifiAPCache.iface, wifiAPCache.ssid, wifiAPCache.channel
+		wifiAPCache.mu.Unlock()
+		return iface, ssid, channel
 	}
-	var curIface, curSSID string
-	var curCh int
-	var isAP bool
-	flush := func() bool {
-		if curIface != "" && isAP {
-			iface, ssid, channel = curIface, curSSID, curCh
-			return true
+	wifiAPCache.mu.Unlock()
+
+	for _, name := range discoverWirelessIfaces() {
+		cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		out, err := exec.CommandContext(cmdCtx, "iw", name, "info").Output()
+		cancel()
+		if err != nil {
+			continue
 		}
-		return false
-	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		t := strings.TrimSpace(line)
-		if rest, ok := strings.CutPrefix(t, "Interface "); ok {
-			if flush() {
-				return
-			}
-			curIface = strings.TrimSpace(rest)
-			curSSID = ""
-			curCh = 0
-			isAP = false
-		} else if rest, ok := strings.CutPrefix(t, "ssid "); ok {
-			curSSID = strings.TrimSpace(rest)
-		} else if t == "type AP" {
-			isAP = true
-		} else if rest, ok := strings.CutPrefix(t, "channel "); ok {
-			fields := strings.Fields(rest)
-			if len(fields) > 0 {
-				curCh, _ = strconv.Atoi(fields[0])
+		var curSSID string
+		var curCh int
+		var isAP bool
+		for line := range strings.SplitSeq(string(out), "\n") {
+			t := strings.TrimSpace(line)
+			if rest, ok := strings.CutPrefix(t, "ssid "); ok {
+				curSSID = strings.TrimSpace(rest)
+			} else if t == "type AP" {
+				isAP = true
+			} else if rest, ok := strings.CutPrefix(t, "channel "); ok {
+				fields := strings.Fields(rest)
+				if len(fields) > 0 {
+					curCh, _ = strconv.Atoi(fields[0])
+				}
 			}
 		}
+		if isAP {
+			iface, ssid, channel = name, curSSID, curCh
+			break
+		}
 	}
-	flush()
+
+	wifiAPCache.mu.Lock()
+	wifiAPCache.checked = time.Now()
+	wifiAPCache.iface = iface
+	wifiAPCache.ssid = ssid
+	wifiAPCache.channel = channel
+	wifiAPCache.mu.Unlock()
 	return iface, ssid, channel
 }
 
@@ -392,7 +424,8 @@ func ParseIWStationDump(content string) map[string]*int {
 func readWiFiStations(ctx context.Context, iface string) map[string]*int {
 	cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(cmdCtx, "iw", "dev", iface, "station", "dump").Output()
+	// Pass interface directly (`iw <iface> station dump`) to avoid `iw dev` triggering modprobe netdev-dev.
+	out, err := exec.CommandContext(cmdCtx, "iw", iface, "station", "dump").Output()
 	if err != nil {
 		return nil
 	}

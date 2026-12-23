@@ -116,6 +116,11 @@ type TelemetryCollector struct {
 	AT         ATCommander
 	NetIface   string
 	egress     *egressTracker
+	collectMu  sync.Mutex
+	lastSnap   *TelemetrySnapshot
+	lastSnapAt time.Time
+	lastLAN    LANInfo
+	lastLANAt  time.Time
 	mu         sync.Mutex
 	lastSample time.Time
 	lastRX     uint64
@@ -145,10 +150,22 @@ func (tc *TelemetryCollector) InvalidateEgress() {
 	if tc.egress != nil {
 		tc.egress.Invalidate()
 	}
+	tc.collectMu.Lock()
+	tc.lastSnapAt = time.Time{}
+	tc.collectMu.Unlock()
 }
 
 // Collect gathers a fresh TelemetrySnapshot safely (never sends AT+SPENGMD=0,1,0).
+// Concurrent callers within 1.5s share the same snapshot to keep F50 load minimal.
 func (tc *TelemetryCollector) Collect(ctx context.Context) (*TelemetrySnapshot, error) {
+	tc.collectMu.Lock()
+	defer tc.collectMu.Unlock()
+
+	if tc.lastSnap != nil && time.Since(tc.lastSnapAt) < 1500*time.Millisecond {
+		cp := *tc.lastSnap
+		return &cp, nil
+	}
+
 	snap := &TelemetrySnapshot{
 		Timestamp: time.Now().UnixMilli(),
 		Mode:      "SEARCHING",
@@ -156,7 +173,11 @@ func (tc *TelemetryCollector) Collect(ctx context.Context) (*TelemetrySnapshot, 
 	}
 
 	snap.Link = tc.collectNetwork()
-	snap.LAN = CollectLAN(ctx, "br-lan")
+	if tc.lastLANAt.IsZero() || time.Since(tc.lastLANAt) >= 5*time.Second {
+		tc.lastLAN = CollectLAN(ctx, "br-lan")
+		tc.lastLANAt = time.Now()
+	}
+	snap.LAN = tc.lastLAN
 	if tc.egress != nil {
 		localIP := ""
 		if len(snap.Link.IPv4) > 0 {
@@ -291,6 +312,9 @@ func (tc *TelemetryCollector) Collect(ctx context.Context) (*TelemetrySnapshot, 
 	}
 
 	snap.Quality = computeSignalQuality(snap.NR, snap.LTE)
+	cp := *snap
+	tc.lastSnap = &cp
+	tc.lastSnapAt = time.Now()
 	return snap, nil
 }
 
